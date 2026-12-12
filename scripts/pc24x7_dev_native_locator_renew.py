@@ -1,6 +1,7 @@
 """Renovação do localizador ReqSys DEV, sem provisionar o túnel ou a identidade."""
 from __future__ import annotations
 
+import argparse
 import contextlib
 import hashlib
 import importlib.util
@@ -128,6 +129,7 @@ def run(root: Path, node: Path, expected_host: str) -> None:
     spec = importlib.util.spec_from_file_location("verified_locator_publisher", source)
     publisher = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(publisher)
+    publisher.parse_args = lambda: argparse.Namespace(bootstrap_identity=False, confirm="")
     publisher.CF_STATE = directory / "renew-locator-input.json"
     publisher.PUBLISH_STATE = directory / "renew-locator-result.json"
     atomic_json(publisher.CF_STATE, {"tunnels": [{"url": url}]})
