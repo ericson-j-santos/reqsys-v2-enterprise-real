@@ -19,7 +19,7 @@ pg_restore --exit-on-error --single-transaction -d reqsys_candidate "$p/syntheti
 test "$(psql -XAt reqsys_candidate -c 'SELECT id FROM recovery_marker')" = "567453"
 
 export PROBE_SOURCE="${REQSYS_BACKEND:?caminho do backend aprovado}" PROBE_MODULES="${REQSYS_MODULES:?caminho dos módulos do laboratório}"
-test "$(git hash-object "$PROBE_SOURCE/app/main.py")" = 9783f32487040098173d0bddbf2db625884ba264
+test "$(tr -d '\r' < "$PROBE_SOURCE/app/main.py" | git hash-object --stdin)" = 9783f32487040098173d0bddbf2db625884ba264
 cat > "$p/probe.py" <<'PROBE'
 import json, os, sys, secrets, logging
 from pathlib import Path
