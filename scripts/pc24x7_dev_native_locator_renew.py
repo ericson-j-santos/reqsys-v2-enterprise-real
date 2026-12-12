@@ -139,7 +139,16 @@ def run(root: Path, node: Path, expected_host: str) -> None:
     result = json.loads(publisher.PUBLISH_STATE.read_text(encoding="utf-8"))
     if result.get("healthy_url_count") != 1 or result.get("publish_status") != 200:
         raise Blocked("publication_unconfirmed")
-    receipt = readback(node, resolver, url, started, result.get("expires_at"))
+    # A publicação pode demorar alguns segundos para aparecer no GET público.
+    # Repetir somente a leitura: jamais republicar no mesmo ciclo.
+    for delay in (0, 2, 4, 8):
+        time.sleep(delay)
+        try:
+            receipt = readback(node, resolver, url, started, result.get("expires_at"))
+            break
+        except (Blocked, subprocess.TimeoutExpired):
+            if delay == 8:
+                raise
     history_path = directory / "renew-readback.json"
     history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else []
     if not isinstance(history, list):
