@@ -1,0 +1,17 @@
+{
+  "feature_name": "reqsys-dev-native-backup",
+  "project": "ReqSys",
+  "created_at": "2026-12-13",
+  "updated_at": "2026-12-13",
+  "phase": "implementation",
+  "approvals": {
+    "requirements": true
+  },
+  "description": "Rotina solicitada de backup verificável e ensaios isolados para PostgreSQL DEV nativo.",
+  "sdd_gate": {
+    "tests": [
+      "tests/test_reqsys_dev_pg_backup_contract.py"
+    ],
+    "evidence_contract": "Separar checks estáticos, ensaio sintético e prova operacional de origem, custódia e restauração."
+  }
+}
