@@ -1,0 +1,43 @@
+{
+  "acceptance_criteria": [
+    "Contexto Docker apontando para o pipe local do Docker Desktop (dockerDesktopLinuxEngine/dockerDesktopWindowsEngine) não bloqueia mais a reconciliação do Teams DEV.",
+    "docker_engine continua aceito; endpoint remoto (tcp://, ssh://) e qualquer pipe fora da allowlist continuam bloqueados com docker_remote_context_blocked.",
+    "Overrides DOCKER_HOST/DOCKER_CONTEXT continuam bloqueados antes de qualquer comando.",
+    "Somente scripts/reconcile_pc24x7_teams_dev_runtime.py, tests/test_reconcile_pc24x7_teams_dev_runtime.py e esta spec são alterados.",
+    "Nenhum merge, deploy ou rerun de workflow é realizado por este incremento."
+  ],
+  "approvals": {
+    "design": true,
+    "requirements": true,
+    "tasks": true
+  },
+  "created_at": "2026-12-18",
+  "description": "Alinhar _require_local_docker do reconcile do Teams DEV à allowlist de endpoints locais já aceita pelo preflight do runner e pelo runbook de diagnóstico, destravando o PC24x7 Teams Service Token Bootstrap que falha todo dia útil desde novembro de 2026 com docker_remote_context_blocked mesmo com runner, Azure OIDC e variáveis ok.",
+  "feature_name": "teams-reconcile-docker-allowlist",
+  "files": [
+    "scripts/reconcile_pc24x7_teams_dev_runtime.py",
+    "tests/test_reconcile_pc24x7_teams_dev_runtime.py"
+  ],
+  "increment_type": "gap_fix",
+  "phase": "implementation",
+  "project": "ReqSys v2 Enterprise — PC24x7 Teams DEV",
+  "risk": {
+    "admin_permissions": false,
+    "deploy": false,
+    "merge": false,
+    "production": false,
+    "protected_branch_write": false,
+    "secrets_mutation": false
+  },
+  "scope": "pc24x7-teams-dev-reconcile",
+  "sdd_gate": {
+    "evidence_contract": "Provar por teste que os três pipes locais da allowlist do preflight/runbook são aceitos por _require_local_docker e que endpoint remoto ou pipe fora da allowlist continua bloqueado, sem afrouxar overrides DOCKER_HOST/DOCKER_CONTEXT.",
+    "pre_pr_tests": [
+      "tests/test_reconcile_pc24x7_teams_dev_runtime.py"
+    ],
+    "tests": [
+      "tests/test_reconcile_pc24x7_teams_dev_runtime.py"
+    ]
+  },
+  "updated_at": "2026-12-18"
+}

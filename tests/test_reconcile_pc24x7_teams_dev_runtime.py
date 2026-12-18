@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -185,6 +186,46 @@ def test_docker_environment_override_blocks_before_commands(monkeypatch, tmp_pat
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("docker must not run")),
     )
     with pytest.raises(reconcile.ReconcileError, match="docker_environment_override_blocked"):
+        reconcile._require_local_docker(tmp_path)
+
+
+def _docker_context(monkeypatch, endpoint: str) -> None:
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setattr(reconcile, "_tool", lambda _name: "docker")
+    monkeypatch.setattr(
+        reconcile,
+        "_run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            stdout=json.dumps(endpoint) + "\n", returncode=0
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "npipe:////./pipe/docker_engine",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "npipe:////./pipe/dockerDesktopWindowsEngine",
+    ],
+)
+def test_local_docker_pipes_are_accepted(monkeypatch, tmp_path: Path, endpoint: str) -> None:
+    _docker_context(monkeypatch, endpoint)
+    reconcile._require_local_docker(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "tcp://192.168.1.10:2375",
+        "ssh://usuario@host-remoto",
+        "npipe:////./pipe/outro_pipe_local",
+    ],
+)
+def test_non_allowlisted_docker_endpoint_blocks(monkeypatch, tmp_path: Path, endpoint: str) -> None:
+    _docker_context(monkeypatch, endpoint)
+    with pytest.raises(reconcile.ReconcileError, match="docker_remote_context_blocked"):
         reconcile._require_local_docker(tmp_path)
 
 
