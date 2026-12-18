@@ -38,6 +38,14 @@ ADMIN_OVERRIDE_NAME = "docker-compose.admin-dev.override.yml"
 PUBLIC_OVERRIDE_NAME = "docker-compose.pc24x7-public-dev.yml"
 PUBLIC_RUNTIME_PROFILE = "pc24x7-public-dev"
 TEAMS_OVERRIDE_REL = Path("config/pc24x7-teams-bot-runtime.override.yml")
+# Mesma allowlist de endpoints locais do preflight do runner
+# (scripts/validate_reqsys_dev_runner.py) e do runbook de diagnóstico:
+# somente pipes locais do Docker Engine/Docker Desktop, nunca endpoint remoto.
+LOCAL_DOCKER_ENDPOINTS = {
+    "npipe:////./pipe/docker_engine",
+    "npipe:////./pipe/dockerdesktoplinuxengine",
+    "npipe:////./pipe/dockerdesktopwindowsengine",
+}
 
 
 class ReconcileError(RuntimeError):
@@ -192,7 +200,7 @@ def _require_local_docker(cwd: Path) -> None:
         endpoint = str(json.loads(raw)).lower()
     except json.JSONDecodeError as exc:
         raise ReconcileError("docker_context_invalid") from exc
-    if endpoint != "npipe:////./pipe/docker_engine":
+    if endpoint not in LOCAL_DOCKER_ENDPOINTS:
         raise ReconcileError("docker_remote_context_blocked")
 
 
