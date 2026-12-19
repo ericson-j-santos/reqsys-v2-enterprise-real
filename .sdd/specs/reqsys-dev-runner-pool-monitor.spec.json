@@ -20,7 +20,16 @@
     "test": "tests/test_reqsys_dev_runner_pool_monitor.py",
     "observation_credential": "github.token actions:read",
     "observation_source": "current workflow run jobs",
-    "new_workflow_surface": false
+    "new_workflow_surface": false,
+    "external_host_proof": {
+      "source_repository": "ericson-j-santos/engineering-worker-pool",
+      "source_workflow": ".github/workflows/reqsys-second-host-proof.yml",
+      "artifact": "reqsys-second-host-proof-<run_id>/proof.json",
+      "read_credential": "github app token actions:read on the private orchestrator repository",
+      "host_identity": "opaque host_id pinned in config external_host_proof.allowed_host_ids",
+      "binding": "reqsys sha + dev environment + run/job/runner + lease/fencing + expiry window",
+      "fail_closed": true
+    }
   },
   "safety": {
     "mutates_runner_registry": false,
@@ -30,7 +39,8 @@
     "deploy": false,
     "hml": false,
     "stg": false,
-    "production": false
+    "production": false,
+    "registers_second_host_in_public_repository": false
   },
   "evidence": {
     "artifact": "reqsys-dev-runner-pool-monitor-<run_id>",
@@ -45,6 +55,11 @@
       "runner_labels_mismatch",
       "probe_runner_reused",
       "insufficient_online_runners"
+    ],
+    "external_host_proof_status": [
+      "absent",
+      "accepted",
+      "rejected"
     ]
   },
   "sdd_gate": {

@@ -15,6 +15,7 @@ Detectar periodicamente indisponibilidade e desvio de labels no pool portátil d
 7. Registrar achados sanitizados para lease ausente, não atribuído, incompleto, falho, desvio de labels, reutilização de runner e capacidade insuficiente.
 8. Publicar artifact de evidência por 30 dias e resumo no job.
 9. Operar em modo report-only: nenhuma alteração de labels, registro, processo, máquina, segredo, deploy ou ambiente é permitida.
+10. Aceitar capacidade do segundo computador somente por prova tipada do orquestrador privado autorizado, lida de forma autenticada pela API do GitHub e vinculada a host pinado, SHA exato do ReqSys, ambiente DEV, run/job/runner, lease/fencing e janela vigente; prova ausente, expirada, divergente ou de origem não autorizada não conta e não recadastra o segundo PC neste repositório público.
 
 ## Restrições
 

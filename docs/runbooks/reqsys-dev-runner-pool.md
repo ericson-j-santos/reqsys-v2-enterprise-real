@@ -56,6 +56,18 @@ Se os leases não comprovarem dois runners distintos elegíveis, a evidência é
 
 Fora desses dois leases internos, o pool não autoriza dispatch arbitrário, retry, deploy ou promoção. HML, STG e PROD permanecem bloqueados; concurrency dos workflows continua sendo o mecanismo de serialização do domínio.
 
+### Prova de segundo computador pelo orquestrador privado
+
+O segundo PC não precisa ser recadastrado neste repositório público. A auditoria aceita, como capacidade suplementar, a prova tipada emitida pelo orquestrador privado `ericson-j-santos/engineering-worker-pool`, desde que a leitura seja autenticada e vinculada:
+
+- o workflow autorizado é `.github/workflows/reqsys-second-host-proof.yml` no repositório privado, executando no segundo PC em ambiente DEV, e publica o artifact `reqsys-second-host-proof-<run_id>` com `proof.json`;
+- `proof.json` declara `schema_version=1`, `proof_type=second_host_execution`, repositório/SHA do orquestrador, `run_id`, nome do job, `runner_name`, `host_id` opaco e estável do segundo PC, repositório e SHA exatos do ReqSys auditado, `environment=dev`, `lease_id`, `fencing_token` positivo, janela `issued_at`/`expires_at` de no máximo `max_age_seconds` e `evidence_sha256` sobre o corpo canônico da prova;
+- a auditoria não confia no arquivo isolado: ela busca run, jobs e artifact pela API do GitHub com token de GitHub App somente leitura (`actions: read`) no repositório privado e exige run concluída com sucesso na branch `main` por evento autorizado, workflow e origem autorizados, job concluído com sucesso no mesmo `runner_name`, SHA do ReqSys igual ao SHA auditado e janela vigente;
+- o par (`host_id`, `runner_name`), o `job_name` e os labels requeridos do job precisam estar pinados em `external_host_proof.allowed_hosts` em `config/reqsys-dev-runner-pool.json` após onboarding verificado do segundo PC. Allowlist vazia, prova ausente, expirada, de outro SHA/ambiente, de origem não autorizada ou do mesmo runner/host já contado não contam capacidade e mantêm o estado degradado quando falta o segundo runner;
+- o digest é integridade de transporte, não autenticação. A autenticação é a leitura autenticada da API mais o pin do `host_id`; nenhum segredo atravessa para este repositório e nenhum executor do segundo PC é exposto ao repositório público.
+
+Fronteira restante: o emissor no orquestrador privado, a instalação do GitHub App com `actions: read` nesse repositório e o pin do `host_id` verificado são pré-condições operacionais. Sem execução real no segundo PC, a auditoria continua não contando segundo computador.
+
 ## Fases de adoção
 
 - Fase 1 (esta PR): contrato central, preflight, onboarding, canário próprio do pool, gateway governado e fluxos portáveis de reconcile/Ollama/Figma/Teams/TODO/handoff.
