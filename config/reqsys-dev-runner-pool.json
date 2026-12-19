@@ -49,6 +49,17 @@
       ]
     }
   },
+  "external_host_proof": {
+    "enabled": true,
+    "authorized_repository": "ericson-j-santos/engineering-worker-pool",
+    "authorized_workflow_path": ".github/workflows/reqsys-second-host-proof.yml",
+    "artifact_name_prefix": "reqsys-second-host-proof-",
+    "reqsys_repository": "ericson-j-santos/reqsys-v2-enterprise-real",
+    "authorized_head_branch": "main",
+    "authorized_events": ["schedule", "workflow_dispatch"],
+    "max_age_seconds": 3600,
+    "allowed_hosts": []
+  },
   "repositories": [
     "ericson-j-santos/reqsys-v2-enterprise-real",
     "ericson-j-santos/engineering-rules",
