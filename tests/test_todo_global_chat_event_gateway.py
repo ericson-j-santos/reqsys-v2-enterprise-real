@@ -153,7 +153,7 @@ def test_publish_requires_negative_control_readback_and_idempotent_replay(monkey
     evidence = gateway.publish(
         "https://runtime.example/runtime-core",
         event,
-        "masked-token",
+        "A" * 64,
         timeout_seconds=1,
         poll_seconds=0,
     )
@@ -197,7 +197,32 @@ def test_publish_rejects_replay_that_creates_second_job(monkeypatch) -> None:
         gateway.publish(
             "https://runtime.example/runtime-core",
             event,
-            "masked-token",
+            "A" * 64,
+            timeout_seconds=1,
+            poll_seconds=0,
+        )
+
+
+
+@pytest.mark.parametrize("token", ["A" * 43, "A" * 64])
+def test_runtime_token_accepts_existing_contract(token: str) -> None:
+    assert gateway.validate_runtime_token(token) == token
+
+
+@pytest.mark.parametrize(
+    "invalid_token",
+    ["", "A" * 42, "A" * 65, "A" * 63 + " ", "A" * 63 + chr(10), "a/b" * 20],
+)
+def test_runtime_token_fails_before_http(monkeypatch, invalid_token: str) -> None:
+    def reject_http(*args, **kwargs):
+        pytest.fail("HTTP com token inválido/ausente")
+
+    monkeypatch.setattr(gateway.cycle, "assert_negative_control", reject_http)
+    with pytest.raises(gateway.ChatTodoEventError, match="runtime_token_missing_or_invalid"):
+        gateway.publish(
+            "https://runtime.example/runtime-core",
+            _event(),
+            invalid_token,
             timeout_seconds=1,
             poll_seconds=0,
         )
@@ -211,8 +236,16 @@ def test_workflow_is_owner_scoped_same_sha_and_never_executes_comment_body() -> 
     assert "startsWith(github.event.comment.body, '/reqsys todo-event-v1 ')" in text
     assert "pull_request_target" not in text
     assert "environment: development" in text
-    assert "id-token: write" in text
-    assert "reqsys-pc24x7-todo-runtime-producer-token" in text
+    publish_job = text.split("\n  publish-todo-event:\n", 1)[1]
+    assert "    permissions:\n      contents: read\n" in publish_job
+    assert "id-token: write" not in publish_job
+    assert "azure/login@" not in publish_job
+    assert "keyvault" not in publish_job.lower()
+    assert "CCP_AZURE" not in publish_job
+    assert "REQSYS_KEY_VAULT_NAME" not in publish_job
+    assert "GITHUB_ENV" not in publish_job
+    assert publish_job.count("TODO_GLOBAL_RUNTIME_TOKEN: ${{ secrets.REQSYS_TODO_GLOBAL_RUNTIME_TOKEN_DEV }}") == 2
+    assert "validate_runtime_token" in publish_job
     assert "resolve_pc24x7_dev_locator.mjs" in text
     assert "/api/runtime/build-info" in text
     assert "/runtime-core/api/runtime/build-info" in text
@@ -229,5 +262,5 @@ def test_workflow_actions_are_immutable() -> None:
     assert "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" in text
     assert "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97" in text
     assert "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020" in text
-    assert "azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906" in text
+    assert "azure/login@" not in text.split("\n  publish-todo-event:\n", 1)[1]
     assert "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a" in text

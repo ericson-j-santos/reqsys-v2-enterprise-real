@@ -10,7 +10,7 @@
       "tests/test_todo_global_chat_event_gateway.py",
       "tests/test_todo_global_hourly_cycle.py"
     ],
-    "evidence_contract": "Issue #1705 + owner + prefix exato; TodoEvent v1 strict allowlist; self-tests com pytest e PyYAML fixados; same-SHA público; controle negativo; readback independente; replay do mesmo event_id sem segundo job; nenhum segredo persistido.",
+    "evidence_contract": "Issue #1705 + owner + prefix exato; TodoEvent v1 strict allowlist; self-tests com pytest e PyYAML fixados; same-SHA público; controle negativo; readback independente; replay do mesmo event_id sem segundo job; nenhum segredo persistido. Job publicador sem Azure OIDC/Key Vault; token protegido do ambiente development, preflight e rejeição de segredo inválido antes de HTTP.",
     "self_test_dependencies": [
       "pytest==9.0.3",
       "PyYAML==6.0.3"
@@ -31,6 +31,9 @@
     "producer": "chatgpt",
     "production_touched": false,
     "arbitrary_command_allowed": false,
-    "arbitrary_workflow_allowed": false
+    "arbitrary_workflow_allowed": false,
+    "expected_secret_scope": "GitHub Actions environment:development",
+    "expected_secret_name": "REQSYS_TODO_GLOBAL_RUNTIME_TOKEN_DEV",
+    "secret_provisioned_verified": false
   }
 }

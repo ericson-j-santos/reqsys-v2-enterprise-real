@@ -19,8 +19,11 @@ A entrada governada é um comentário na issue operacional #1705 com o prefixo
 6. Campos como `automation_action` ou `execution_request` nunca podem ser
    aceitos nem executados.
 7. O payload do comentário nunca deve ser interpolado em shell.
-8. O workflow deve usar OIDC existente, resolver o locator DEV assinado e ler o
-   token do produtor no Key Vault sem persistir seu valor.
+8. O job publicador deve usar o segredo protegido do ambiente GitHub Actions
+   `development` denominado `REQSYS_TODO_GLOBAL_RUNTIME_TOKEN_DEV`, validado antes
+   de qualquer chamada externa. Esse job não acessa Azure Key Vault/OIDC.
+   Token ausente/inválido falha fechado. A presença do segredo e o vínculo real
+   com o Runtime DEV exigem comprovação independente antes de publicar.
 9. Antes da publicação, o ReqSys público e o TODO Runtime público devem declarar
    o mesmo SHA de `github.sha`.
 10. A publicação deve executar o controle negativo do endpoint.
@@ -40,6 +43,11 @@ A entrada governada é um comentário na issue operacional #1705 com o prefixo
 - campos de execução não allowlisted falham fechado;
 - TODO bloqueado sem `blocker` e `next_action` falha fechado;
 - controle negativo, readback e replay idempotente são obrigatórios;
+- no job publicador, ausência de token válido bloqueia antes de HTTP;
+- Azure OIDC/Key Vault e `id-token: write` não são usados pelo job publicador;
+- testes verificam tokens 43/64 caracteres URL-safe e rejeitam tokens inválidos;
+- teste funcional requer segredo provisionado por autorização específica,
+  vínculo ao Runtime e custo adicional R$ 0,00 comprovado na rota inteira;
 - o workflow não usa `pull_request_target`, `eval` ou conteúdo do comentário
   como shell;
 - os self-tests executam após instalar `pytest` e `PyYAML` explicitamente, sem depender de pacote residual da imagem do runner;
