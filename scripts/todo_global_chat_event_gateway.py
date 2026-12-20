@@ -21,6 +21,7 @@ AUTHORIZED_ACTOR = "ericson-j-santos"
 EVENT_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 HEX64_RE = re.compile(r"^[a-f0-9]{64}$")
 BASE64URL_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
+RUNTIME_TOKEN_RE = re.compile(r"(?:[A-Za-z0-9_-]{43}|[A-Za-z0-9_-]{64})")
 
 ALLOWED_EVENT_TYPES = {
     "todo.created",
@@ -69,6 +70,13 @@ ALLOWED_TODO_KEYS = {
 
 class ChatTodoEventError(RuntimeError):
     """Falha fechada do produtor ChatGPT -> TODO Global."""
+
+
+def validate_runtime_token(token: str) -> str:
+    """Valida o segredo sem registrar ou modificar seu valor."""
+    if not isinstance(token, str) or RUNTIME_TOKEN_RE.fullmatch(token) is None:
+        raise ChatTodoEventError("runtime_token_missing_or_invalid")
+    return token
 
 
 def _bounded_text(value: object, field: str, minimum: int, maximum: int) -> str:
@@ -194,6 +202,7 @@ def publish(
     timeout_seconds: float,
     poll_seconds: float,
 ) -> dict[str, Any]:
+    token = validate_runtime_token(token)
     endpoint = runtime_url.rstrip("/") + "/api/todo-events"
     cycle.assert_negative_control(endpoint, token)
     accepted = cycle.submit(endpoint, event, token)
@@ -236,9 +245,7 @@ def main() -> int:
         Path(args.github_event_path).read_text(encoding="utf-8")
     )
     event = extract_event(github_event)
-    token = os.environ.get("TODO_GLOBAL_RUNTIME_TOKEN", "")
-    if not token:
-        raise ChatTodoEventError("runtime_token_missing")
+    token = validate_runtime_token(os.environ.get("TODO_GLOBAL_RUNTIME_TOKEN", ""))
 
     evidence = publish(
         args.runtime_url,
