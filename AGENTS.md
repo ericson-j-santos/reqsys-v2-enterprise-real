@@ -10,6 +10,10 @@ Guia operacional canônico para agentes, automações e assistentes que atuam ne
 - Preferir documentação em português do Brasil quando o conteúdo for operacional ou de produto.
 - Validar comandos antes de documentá-los. Quando houver dúvida, registrar como pendência em vez de assumir.
 
+## Método de correção integrado
+
+Antes de trabalho técnico, seguir `docs/METODO_CORRECAO_INTEGRADO.md`: especificação INC-01 completa, reconciliação INC-02 sem duplicidade, menor incremento seguro na frente existente, telemetria por fase, Builder ≠ Validator, gates fail-closed, autorização nomeada e prova no destino. CI verde não é aceite operacional.
+
 ## Estrutura principal
 
 | Caminho | Responsabilidade |
