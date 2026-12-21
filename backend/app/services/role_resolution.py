@@ -63,28 +63,31 @@ def _mapa_roles_entra() -> dict[str, str]:
     return resultado
 
 
-def resolver_papel(email: str, entra_roles: Iterable[str] | None = None) -> PapelResolvido:
-    """Resolve identidade -> papel sem elevar privilégio por heurística de e-mail.
+def resolver_papel(email: str, entra_roles: Iterable[str] | None = None) -> PapelResolvido | None:
+    """Resolve identidade -> papel somente com autorização explícita (IAM-009).
 
     Precedência:
     1. binding explícito governado por identidade exata (`REQSYS_ROLE_BINDINGS`);
-    2. App Role do Microsoft Entra ID (`REQSYS_ENTRA_ROLE_MAP`);
-    3. papel padrão não privilegiado (`REQSYS_DEFAULT_ROLE`, default `analista`).
+    2. App Role do Microsoft Entra ID (`REQSYS_ENTRA_ROLE_MAP`).
 
-    Configuração ausente ou inválida nunca resulta em `admin` por fallback.
+    Sem uma dessas fontes não há papel: identidade ausente/não mapeada, papel
+    desconhecido e configuração inválida retornam `None` (fail-closed real) e
+    quem chama deve negar o acesso sem emitir token. Não existe papel padrão
+    (`REQSYS_DEFAULT_ROLE` não concede acesso).
     """
     identidade = _normalizar_identidade(email)
+    if not identidade:
+        return None
+
     binding = _bindings_identidade().get(identidade)
     if binding:
         return PapelResolvido(binding, 'configured_identity')
 
+    roles = [entra_roles] if isinstance(entra_roles, str) else list(entra_roles or ())
     mapa_roles = _mapa_roles_entra()
-    for role in entra_roles or ():
+    for role in roles:
         papel = mapa_roles.get(str(role).strip())
         if papel:
             return PapelResolvido(papel, 'entra_app_role')
 
-    papel_default = _papel_seguro(get_secret('REQSYS_DEFAULT_ROLE', 'analista'))
-    if papel_default == 'admin' or papel_default is None:
-        papel_default = 'analista'
-    return PapelResolvido(papel_default, 'default_fail_closed')
+    return None

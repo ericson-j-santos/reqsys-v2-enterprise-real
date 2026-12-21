@@ -55,7 +55,9 @@ def test_certificate_challenge_desligado_retorna_503():
         settings.certificate_login_enabled = original
 
 
-def test_certificate_login_valido_emite_token():
+def test_certificate_login_valido_emite_token(monkeypatch):
+    # IAM-009: certificado prova identidade; papel exige binding explícito.
+    monkeypatch.setenv('REQSYS_ROLE_BINDINGS', '{"cert.user@example.com":"analista"}')
     original_enabled = settings.certificate_login_enabled
     original_trust_store = settings.certificate_trust_store_path
     original_allowed_issuers = settings.certificate_allowed_issuers
@@ -87,7 +89,8 @@ def test_certificate_login_valido_emite_token():
         settings.certificate_allowed_issuers = original_allowed_issuers
 
 
-def test_certificate_desafio_nao_pode_ser_reutilizado():
+def test_certificate_desafio_nao_pode_ser_reutilizado(monkeypatch):
+    monkeypatch.setenv('REQSYS_ROLE_BINDINGS', '{"cert.user@example.com":"analista"}')
     original_enabled = settings.certificate_login_enabled
     settings.certificate_login_enabled = True
     reset_challenges()
@@ -140,3 +143,37 @@ def test_producao_com_certificado_exige_trust_store():
         settings.azure_client_id = original_client
         settings.certificate_login_enabled = original_cert_enabled
         settings.certificate_trust_store_path = original_trust_store
+
+
+def test_certificate_sem_binding_retorna_403_sem_token(monkeypatch):
+    # IAM-009: certificado válido sem binding explícito não recebe papel.
+    monkeypatch.setenv('REQSYS_ROLE_BINDINGS', '{}')
+    original_enabled = settings.certificate_login_enabled
+    original_trust_store = settings.certificate_trust_store_path
+    original_allowed_issuers = settings.certificate_allowed_issuers
+    settings.certificate_login_enabled = True
+    settings.certificate_trust_store_path = ''
+    settings.certificate_allowed_issuers = ''
+    reset_challenges()
+    try:
+        key, cert_pem = _gerar_certificado_teste()
+        challenge = client.post('/v1/auth/certificate/challenge').json()['data']['challenge']
+        signature = key.sign(challenge.encode('utf-8'), padding.PKCS1v15(), hashes.SHA256())
+        from unittest.mock import patch
+
+        with patch('app.api.auth.registrar_evento') as mock_auditoria:
+            r = client.post('/v1/auth/certificate/verify', json={
+                'certificate_pem': cert_pem,
+                'challenge': challenge,
+                'signature_base64': b64encode(signature).decode('ascii'),
+            })
+        assert r.status_code == 403
+        assert 'access_token' not in r.text
+        mock_auditoria.assert_called_once()
+        assert mock_auditoria.call_args[0][3] == 'LOGIN_NEGADO_SEM_AUTORIZACAO'
+        assert 'cert.user@example.com' not in str(mock_auditoria.call_args)
+    finally:
+        reset_challenges()
+        settings.certificate_login_enabled = original_enabled
+        settings.certificate_trust_store_path = original_trust_store
+        settings.certificate_allowed_issuers = original_allowed_issuers
