@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 from app.db import Base
 
 
@@ -44,7 +45,14 @@ def correlation_id():
 def db_session():
     from app import models  # noqa: F401 - registra os modelos reais no metadata
 
-    engine = create_engine('sqlite:///:memory:', connect_args={'check_same_thread': False})
+    # StaticPool: sem ele, cada thread recebe uma conexão própria e, no
+    # SQLite em memória, um banco vazio — a thread do TestClient não
+    # enxergaria as tabelas criadas aqui (ex.: auditoria_eventos).
+    engine = create_engine(
+        'sqlite:///:memory:',
+        connect_args={'check_same_thread': False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(bind=engine)
     session = sessionmaker(bind=engine, autoflush=False, autocommit=False)()
     try:
