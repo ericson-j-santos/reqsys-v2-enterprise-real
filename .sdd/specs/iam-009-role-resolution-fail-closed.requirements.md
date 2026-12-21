@@ -14,7 +14,9 @@ mapeada (`REQSYS_ENTRA_ROLE_MAP`).
 3. `REQSYS_DEFAULT_ROLE` não concede papel, qualquer que seja o valor configurado.
 4. Tentativa negada é auditada de forma persistente com `correlation_id` e motivo, sem e-mail cru, token ou PII desnecessária.
 5. Login demo é isolado: só fora de produção e com demo habilitada concede `analista` com `role_source=demo_login`; produção continua `403`.
-6. Renovação de sessão não contorna revogação: pós-`invalidate_all` retorna `401`; papel desconhecido, demo desabilitada ou autorização removida retornam `403` sem token.
+6. Renovação de sessão não contorna revogação: pós-`invalidate_all` retorna `401`; papel desconhecido, demo desabilitada ou autorização removida retornam `403` sem token. Token legado sem `role_source` ou com origem fora de {`configured_identity`, `entra_app_role`, `demo_login`} retorna `403` sem token; demo só renova com demo habilitada fora de produção. Refresh grava papel e `role_source` re-resolvidos.
+8. Resíduo com aceite pendente da responsável: revogação de atribuição de App Role no Entra não é capturada no refresh (usa `entra_roles` do token); só novo login ou `invalidate_all` a captura. Idade absoluta máxima da cadeia de sessão não definida — decisão de política pendente, sem prazo inventado.
+9. Promoção exige provisionar bindings/App Roles DEV e homologação DEV; `invalidate_all` só se ainda necessário para encerrar sessões legadas ativas. CI verde não é homologação DEV.
 7. Sem merge, deploy, produção, segredo ou PII neste incremento.
 
 ## Critérios de aceite

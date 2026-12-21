@@ -18,6 +18,25 @@ habilitado fora de produção ele concede `analista` com `role_source=demo_login
 Azure e certificado nunca usam esse caminho, e a renovação de sessão demo é
 negada se o demo estiver desabilitado.
 
+## Renovação de sessão (refresh)
+
+O refresh só renova token cujo `role_source` seja `configured_identity`,
+`entra_app_role` ou `demo_login` (este último apenas com demo habilitada fora
+de produção). Token legado sem `role_source` — inclusive emitido pelo antigo
+papel padrão — ou com origem desconhecida recebe `403` sem token e exige novo
+login, que re-resolve a autorização explícita. Para `configured_identity`/
+`entra_app_role`, o refresh re-resolve papel e origem atuais e grava a origem
+re-resolvida no novo token (não preserva a antiga).
+
+Resíduo conhecido (aceite pendente): o refresh re-resolve usando as
+`entra_roles` gravadas no token, sem reconsultar o Entra ID. Revogar a
+atribuição de App Role no Entra, portanto, só é capturado em novo login (ou
+por `invalidate_all`/epoch, que continua valendo). Não há prazo de idade
+absoluta da cadeia de sessão definido; definir esse limite (ou reconsulta ao
+Entra) é decisão de política pendente da responsável pelo produto — não foi
+inventado prazo neste incremento. Até lá, sessões Entra podem ser renovadas
+enquanto o token for válido e o mapa de App Roles não mudar.
+
 Papéis aceitos: `admin`, `analista`, `auditor`, `gestor`.
 
 ## Configuração DEV
@@ -61,5 +80,17 @@ Nenhum valor de `REQSYS_ROLE_BINDINGS`, token ou claim sensível deve ser emitid
 - identidade sem mapeamento recebe `403` sem token (não recebe papel algum);
 - JSON inválido ou papel desconhecido sem outra autorização recebe `403` sem token;
 - `REQSYS_DEFAULT_ROLE` (qualquer valor) não concede acesso;
-- tentativa negada é auditada sem PII em claro;
+- tentativa negada é auditada sem PII em claro, com `correlation_id` persistido;
+- refresh de token legado sem `role_source` válido recebe `403` sem token;
+- refresh grava papel e `role_source` re-resolvidos;
 - endpoints administrativos permanecem protegidos no backend, independentemente do estado do frontend.
+
+## Condições de promoção
+
+Antes de promover além de DEV: provisionar `REQSYS_ROLE_BINDINGS` e/ou App
+Roles Entra para todas as identidades legítimas (quem dependia do papel padrão
+passa a receber `403`), homologar em DEV com login real Entra/certificado e
+decidir o resíduo de revogação de App Role acima. `invalidate_all` só é
+necessário se ainda houver sessões legadas ativas que se queira encerrar de
+imediato — o refresh legado já é negado sem ele. CI verde não equivale a
+homologação DEV.

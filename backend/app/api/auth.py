@@ -41,6 +41,7 @@ def _nome_from_email(email: str) -> str:
 
 
 _PAPEIS_AUTORIZADOS = frozenset({'admin', 'analista', 'auditor', 'gestor'})
+_FONTES_PAPEL_AUTORIZADAS = frozenset({'configured_identity', 'entra_app_role', 'demo_login'})
 
 
 def _usuario_autorizado(
@@ -357,18 +358,26 @@ def refresh_session(user: dict = Depends(get_current_user)):
     papel = str(user.get('papel') or '')
     if not user.get('sub') or papel not in _PAPEIS_AUTORIZADOS:
         raise HTTPException(403, 'Sessão sem papel autorizado; autentique-se novamente')
-    if user.get('role_source') == 'demo_login' and not _demo_login_is_enabled():
+    # IAM-009: token legado sem `role_source` (ex.: emitido pelo antigo papel
+    # padrão) ou com origem desconhecida não renova — perpetuaria acesso sem
+    # autorização explícita. Exige novo login, que re-resolve a autorização.
+    role_source = user.get('role_source')
+    if role_source not in _FONTES_PAPEL_AUTORIZADAS:
+        raise HTTPException(403, 'Sessão sem origem de papel autorizada; autentique-se novamente')
+    if role_source == 'demo_login' and not _demo_login_is_enabled():
         raise HTTPException(403, 'Login demo desabilitado neste ambiente')
-    if user.get('role_source') in ('configured_identity', 'entra_app_role'):
+    if role_source in ('configured_identity', 'entra_app_role'):
         # Re-resolve a autorização atual: binding removido ou mapa Entra
-        # alterado desde a emissão não é contornado pela renovação.
+        # alterado desde a emissão não é contornado pela renovação. O novo
+        # token grava a origem re-resolvida, não a antiga do token anterior.
+        # Resíduo: `entra_roles` vem do token; revogação da atribuição no
+        # Entra só é capturada em novo login (ver doc IAM-009).
         resolucao = resolver_papel(str(user.get('sub')), entra_roles=user.get('entra_roles'))
         if resolucao is None:
             raise HTTPException(403, 'Autorização revogada; autentique-se novamente')
         papel = resolucao.papel
-    token_payload = {'sub': user.get('sub'), 'papel': papel}
-    if user.get('role_source'):
-        token_payload['role_source'] = user.get('role_source')
+        role_source = resolucao.origem
+    token_payload = {'sub': user.get('sub'), 'papel': papel, 'role_source': role_source}
     if user.get('entra_roles'):
         token_payload['entra_roles'] = user.get('entra_roles')
     if user.get('auth_provider'):

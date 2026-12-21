@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "feature_name": "IAM-009 Role Resolution Fail-Closed",
-  "status": "implemented_pending_ci",
+  "status": "implemented_pending_ci_and_dev_homologation",
   "approvals": {
     "requirements": true
   },
@@ -12,7 +12,7 @@
       "backend/tests/test_certificate_auth.py",
       "backend/tests/test_azure_auth.py"
     ],
-    "evidence_contract": "Sem binding explícito ou App Role Entra mapeada não há papel nem token (403 auditado sem PII); REQSYS_DEFAULT_ROLE não concede acesso; demo isolada fora de produção com role_source=demo_login; refresh não contorna revogação global nem autorização removida."
+    "evidence_contract": "Sem binding explícito ou App Role Entra mapeada não há papel nem token (403 auditado sem PII, correlation_id persistido); REQSYS_DEFAULT_ROLE não concede acesso; demo isolada fora de produção com role_source=demo_login; refresh nega token legado sem role_source válido, grava origem re-resolvida e não contorna revogação global nem autorização removida."
   },
   "traceability": {
     "pull_request": 3175,
@@ -23,5 +23,18 @@
     "deploy": false,
     "merge": false,
     "secrets": false
-  }
+  },
+  "residual_risks": [
+    {
+      "id": "entra_app_role_revocation_not_captured_on_refresh",
+      "status": "pending_owner_acceptance",
+      "detail": "Refresh re-resolve com entra_roles do token; revogação de atribuição no Entra só é capturada em novo login ou invalidate_all. Idade absoluta máxima da cadeia de sessão não definida (decisão de política pendente, sem prazo inventado)."
+    }
+  ],
+  "promotion_conditions": [
+    "provisionar REQSYS_ROLE_BINDINGS/App Roles DEV para identidades legítimas",
+    "homologação DEV com login real",
+    "invalidate_all somente se ainda necessário para encerrar sessões legadas ativas",
+    "CI verde não equivale a homologação DEV"
+  ]
 }
