@@ -216,17 +216,49 @@ def test_local_docker_pipes_are_accepted(monkeypatch, tmp_path: Path, endpoint: 
 
 
 @pytest.mark.parametrize(
-    "endpoint",
+    ("endpoint", "endpoint_class"),
     [
-        "tcp://192.168.1.10:2375",
-        "ssh://usuario@host-remoto",
-        "npipe:////./pipe/outro_pipe_local",
+        ("tcp://192.168.1.10:2375", "remote_tcp"),
+        ("ssh://usuario@host-remoto", "remote_ssh"),
+        ("npipe:////./pipe/outro_pipe_local", "local_npipe_not_allowlisted"),
+        ("unix:///var/run/docker.sock", "other_endpoint_scheme"),
     ],
 )
-def test_non_allowlisted_docker_endpoint_blocks(monkeypatch, tmp_path: Path, endpoint: str) -> None:
+def test_non_allowlisted_docker_endpoint_blocks(
+    monkeypatch, tmp_path: Path, endpoint: str, endpoint_class: str
+) -> None:
     _docker_context(monkeypatch, endpoint)
-    with pytest.raises(reconcile.ReconcileError, match="docker_remote_context_blocked"):
+    with pytest.raises(reconcile.ReconcileError, match="docker_remote_context_blocked") as captured:
         reconcile._require_local_docker(tmp_path)
+    assert captured.value.evidence == {
+        "docker_context_validation": "reconcile_require_local_docker",
+        "docker_endpoint_class": endpoint_class,
+    }
+    assert endpoint not in json.dumps(captured.value.evidence)
+
+
+def test_recreate_evidence_is_allowlisted_before_propagation() -> None:
+    evidence = reconcile._sanitized_recreate_evidence(
+        {
+            "evidence": {
+                "docker_context_validation": "recreate_validate_local_docker",
+                "docker_endpoint_class": "remote_tcp",
+                "docker_endpoint": "tcp://segredo-interno:2375",
+                "stderr": "nao propagar",
+            }
+        }
+    )
+    assert evidence == {
+        "docker_context_validation": "recreate_validate_local_docker",
+        "docker_endpoint_class": "remote_tcp",
+    }
+    assert reconcile._sanitized_recreate_evidence(
+        {"evidence": {"docker_endpoint_class": "classe_inventada"}}
+    ) == {}
+    for malformed in (["remote_tcp"], {"classe": "remote_tcp"}, 42, None):
+        assert reconcile._sanitized_recreate_evidence(
+            {"evidence": {"docker_endpoint_class": malformed}}
+        ) == {}
 
 
 def _discovery_fixture(monkeypatch, tmp_path: Path, *, nginx_has_public: bool = True):

@@ -1,8 +1,8 @@
-# Teams — alinhar allowlist de endpoint Docker do reconcile ao preflight
+# Teams — alinhar allowlist de endpoint Docker do reconcile e do recreate ao preflight
 
 ## Objetivo
 
-Destravar o PC24x7 Teams Service Token Bootstrap, que falha todo dia útil desde novembro de 2026 no step de reconciliação com `docker_remote_context_blocked`, mesmo com runner online, login Azure OIDC funcionando e variáveis presentes (log de 18/12/2026). A causa é inconsistência interna: `scripts/reconcile_pc24x7_teams_dev_runtime.py` aceita somente `npipe:////./pipe/docker_engine`, enquanto o preflight do runner (`scripts/validate_reqsys_dev_runner.py`) e o runbook `docs/runbooks/pc24x7-dev-reconcile-diagnostics.md` aceitam também os pipes locais do Docker Desktop, que é o contexto vigente na PC24x7.
+Destravar o PC24x7 Teams Service Token Bootstrap sem afrouxar a trava contra endpoint remoto. O reconcile já aceita os pipes locais do Docker Desktop, mas o Bootstrap da main `bed8e07` (run `50865739514`, 21/12/2026) ainda falhou com `docker_remote_context_blocked` depois de descobrir exatamente um candidato em execução (`candidate_count=1`, `running=1`, `stopped=0`) e sincronizar o runtime (`mutation_performed=true`, `attempted_unknown`, `validation_failed_after_mutation=true`, produção intacta). A causa é a segunda validação, em `scripts/recreate_cofre_dev_pc24x7.py::validate_local_docker`, que continuava aceitando somente `npipe:////./pipe/docker_engine`, enquanto reconcile e preflight do runner aceitam também os pipes locais do Docker Desktop vigentes na PC24x7. É contexto local legítimo bloqueado por regra inconsistente, não risco remoto comprovado.
 
 ## Classificação
 
@@ -10,14 +10,15 @@ Destravar o PC24x7 Teams Service Token Bootstrap, que falha todo dia útil desde
 
 ## Requisitos
 
-1. `_require_local_docker` aceita exatamente a allowlist local do preflight/runbook: `npipe:////./pipe/docker_engine`, `npipe:////./pipe/dockerDesktopLinuxEngine` e `npipe:////./pipe/dockerDesktopWindowsEngine` (comparação sem caixa, como já ocorria).
-2. Nenhum afrouxamento além disso: endpoint remoto (`tcp://`, `ssh://`) e qualquer outro pipe continuam bloqueados com `docker_remote_context_blocked`; overrides `DOCKER_HOST`/`DOCKER_CONTEXT` continuam bloqueados antes de qualquer comando.
-3. Testes em `tests/test_reconcile_pc24x7_teams_dev_runtime.py` cobrem pipe do Docker Desktop aceito, `docker_engine` aceito e endpoint fora da allowlist bloqueado.
-4. Nenhum merge, deploy, rerun de workflow, segredo ou escrita em branch protegida faz parte deste incremento.
+1. `_require_local_docker` (reconcile) e `validate_local_docker` (recreate) aceitam exatamente a mesma allowlist local do preflight: `npipe:////./pipe/docker_engine`, `npipe:////./pipe/dockerDesktopLinuxEngine` e `npipe:////./pipe/dockerDesktopWindowsEngine` (comparação sem caixa).
+2. Nenhum afrouxamento além disso: endpoint remoto (`tcp://`, `ssh://`), qualquer outro pipe e qualquer outro esquema continuam bloqueados com `docker_remote_context_blocked`; overrides `DOCKER_HOST`/`DOCKER_CONTEXT` continuam bloqueados antes de qualquer comando Docker.
+3. A evidência sanitizada nomeia a subcausa por classe (`remote_tcp`, `remote_ssh`, `local_npipe_not_allowlisted`, `other_endpoint_scheme`) e a validação que bloqueou, sem expor endpoint bruto, host, caminho ou stderr. A evidência do recreate só atravessa para o reconcile por allowlist de chaves/classes e tipos.
+4. Testes cobrem os três pipes locais aceitos nas duas validações, remoto/outro pipe/outro esquema bloqueados com subcausa sanitizada e rejeição de evidência filha fora da allowlist ou malformada.
+5. Nenhum merge, deploy, rerun de workflow, segredo ou escrita em branch protegida faz parte deste incremento.
 
 ## Critérios de aceite
 
-- Contexto Docker apontando para o pipe local do Docker Desktop não bloqueia mais a reconciliação.
-- Endpoint remoto ou pipe fora da allowlist continua bloqueado.
-- Somente `scripts/reconcile_pc24x7_teams_dev_runtime.py`, `tests/test_reconcile_pc24x7_teams_dev_runtime.py` e esta spec são alterados.
-- Nenhum merge, deploy ou rerun é realizado por este incremento. O próximo gargalo esperado, fora deste escopo, é o signed locator do Teams Recipient Policy Readiness.
+- Contexto Docker apontando para qualquer pipe local da allowlist não bloqueia reconcile nem recreate.
+- Endpoint remoto, outro pipe ou outro esquema continua bloqueado antes de mutação do recreate, com subcausa sanitizada.
+- Somente reconcile, recreate, seus testes e esta spec são alterados.
+- Nenhum merge, deploy ou rerun é realizado por este incremento; prova física depende de autorização e execução posteriores no host.

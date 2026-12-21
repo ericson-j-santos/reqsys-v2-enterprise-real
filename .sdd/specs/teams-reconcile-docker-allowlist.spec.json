@@ -1,9 +1,9 @@
 {
   "acceptance_criteria": [
-    "Contexto Docker apontando para o pipe local do Docker Desktop (dockerDesktopLinuxEngine/dockerDesktopWindowsEngine) não bloqueia mais a reconciliação do Teams DEV.",
-    "docker_engine continua aceito; endpoint remoto (tcp://, ssh://) e qualquer pipe fora da allowlist continuam bloqueados com docker_remote_context_blocked.",
-    "Overrides DOCKER_HOST/DOCKER_CONTEXT continuam bloqueados antes de qualquer comando.",
-    "Somente scripts/reconcile_pc24x7_teams_dev_runtime.py, tests/test_reconcile_pc24x7_teams_dev_runtime.py e esta spec são alterados.",
+    "Os três pipes locais da allowlist são aceitos por reconcile e recreate.",
+    "Endpoint remoto (tcp://, ssh://), outro pipe ou outro esquema continua bloqueado com docker_remote_context_blocked e subcausa sanitizada por classe, sem endpoint bruto.",
+    "Overrides DOCKER_HOST/DOCKER_CONTEXT continuam bloqueados antes de qualquer comando Docker.",
+    "Evidência do recreate só é propagada ao reconcile por allowlist de chaves/classes/tipos.",
     "Nenhum merge, deploy ou rerun de workflow é realizado por este incremento."
   ],
   "approvals": {
@@ -12,11 +12,13 @@
     "tasks": true
   },
   "created_at": "2026-12-18",
-  "description": "Alinhar _require_local_docker do reconcile do Teams DEV à allowlist de endpoints locais já aceita pelo preflight do runner e pelo runbook de diagnóstico, destravando o PC24x7 Teams Service Token Bootstrap que falha todo dia útil desde novembro de 2026 com docker_remote_context_blocked mesmo com runner, Azure OIDC e variáveis ok.",
+  "description": "Alinhar reconcile e recreate do Teams DEV à mesma allowlist de pipes locais Docker do preflight. O Bootstrap run 50865739514 na main bed8e07 passou pela descoberta/sincronização e foi bloqueado depois da mutação porque validate_local_docker ainda aceitava somente docker_engine.",
   "feature_name": "teams-reconcile-docker-allowlist",
   "files": [
     "scripts/reconcile_pc24x7_teams_dev_runtime.py",
-    "tests/test_reconcile_pc24x7_teams_dev_runtime.py"
+    "scripts/recreate_cofre_dev_pc24x7.py",
+    "tests/test_reconcile_pc24x7_teams_dev_runtime.py",
+    "tests/test_pc24x7_public_dev_auth_contract.py"
   ],
   "increment_type": "gap_fix",
   "phase": "implementation",
@@ -29,15 +31,17 @@
     "protected_branch_write": false,
     "secrets_mutation": false
   },
-  "scope": "pc24x7-teams-dev-reconcile",
+  "scope": "pc24x7-teams-dev-reconcile-recreate",
   "sdd_gate": {
-    "evidence_contract": "Provar por teste que os três pipes locais da allowlist do preflight/runbook são aceitos por _require_local_docker e que endpoint remoto ou pipe fora da allowlist continua bloqueado, sem afrouxar overrides DOCKER_HOST/DOCKER_CONTEXT.",
+    "evidence_contract": "Provar por teste que os três pipes locais são aceitos por reconcile e recreate; tcp/ssh/outro pipe/outro esquema bloqueiam com classe sanitizada sem endpoint bruto; overrides continuam bloqueados; evidência filha fora da allowlist ou malformada não propaga.",
     "pre_pr_tests": [
-      "tests/test_reconcile_pc24x7_teams_dev_runtime.py"
+      "tests/test_reconcile_pc24x7_teams_dev_runtime.py",
+      "tests/test_pc24x7_public_dev_auth_contract.py"
     ],
     "tests": [
-      "tests/test_reconcile_pc24x7_teams_dev_runtime.py"
+      "tests/test_reconcile_pc24x7_teams_dev_runtime.py",
+      "tests/test_pc24x7_public_dev_auth_contract.py"
     ]
   },
-  "updated_at": "2026-12-18"
+  "updated_at": "2026-12-21"
 }

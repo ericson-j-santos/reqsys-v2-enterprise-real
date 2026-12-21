@@ -21,13 +21,43 @@ PUBLIC_RUNTIME_PROFILE = "pc24x7-public-dev"
 PUBLIC_DEV_OVERRIDE_REL = Path("docker-compose.pc24x7-public-dev.yml")
 DEV_API_PORT = "8210"
 EXPECTED_HOST = "DESKTOP-PDQK954"
+# Mesma allowlist local do reconcile/preflight. O Bootstrap de 2026-12-21
+# (run 50865739514) passou pelo reconcile com o pipe local do Docker Desktop
+# e só foi bloqueado aqui, depois da sincronização, porque esta validação
+# ainda aceitava apenas docker_engine.
+LOCAL_DOCKER_ENDPOINTS = {
+    "npipe:////./pipe/docker_engine": "local_docker_engine",
+    "npipe:////./pipe/dockerdesktoplinuxengine": "local_docker_desktop_linux",
+    "npipe:////./pipe/dockerdesktopwindowsengine": "local_docker_desktop_windows",
+}
 
 
 class RecreateError(RuntimeError):
-    def __init__(self, message: str, *, mutation_state: str = "not_attempted") -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        mutation_state: str = "not_attempted",
+        evidence: dict | None = None,
+    ) -> None:
         super().__init__(message)
         self.mutation_state = mutation_state
         self.mutation_performed = mutation_state != "not_attempted"
+        # Somente classes/flags sanitizadas; nunca endpoint bruto ou stderr.
+        self.evidence = dict(evidence or {})
+
+
+def _docker_endpoint_class(endpoint: str) -> str:
+    """Classifica sem expor o endpoint observado na evidência."""
+    if endpoint in LOCAL_DOCKER_ENDPOINTS:
+        return LOCAL_DOCKER_ENDPOINTS[endpoint]
+    if endpoint.startswith("tcp://"):
+        return "remote_tcp"
+    if endpoint.startswith("ssh://"):
+        return "remote_ssh"
+    if endpoint.startswith("npipe://"):
+        return "local_npipe_not_allowlisted"
+    return "other_endpoint_scheme"
 
 
 def run(args: list[str], *, cwd: Path, timeout: int = 300, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -284,8 +314,14 @@ def validate_local_docker(
         endpoint = str(json.loads(endpoint_raw)).lower()
     except json.JSONDecodeError as exc:
         raise RecreateError("docker_context_invalid") from exc
-    if endpoint != "npipe:////./pipe/docker_engine":
-        raise RecreateError("docker_remote_context_blocked")
+    if endpoint not in LOCAL_DOCKER_ENDPOINTS:
+        raise RecreateError(
+            "docker_remote_context_blocked",
+            evidence={
+                "docker_context_validation": "recreate_validate_local_docker",
+                "docker_endpoint_class": _docker_endpoint_class(endpoint),
+            },
+        )
     ids = [
         line.strip()
         for line in run(
@@ -556,7 +592,7 @@ def execute(args: argparse.Namespace) -> dict:
         state = exc.mutation_state
         if mutation_state != "not_attempted" and state == "not_attempted":
             state = mutation_state
-        raise RecreateError(str(exc), mutation_state=state) from None
+        raise RecreateError(str(exc), mutation_state=state, evidence=exc.evidence) from None
     except Exception:
         raise RecreateError(
             "runtime_mutation_state_unknown", mutation_state=mutation_state
@@ -612,6 +648,7 @@ def main() -> int:
             "mutation_state": str(getattr(exc, "mutation_state", "unknown")),
             "mutation_performed": bool(getattr(exc, "mutation_performed", False)),
             "validation_failed_after_mutation": str(getattr(exc, "mutation_state", "unknown")) != "not_attempted",
+            "evidence": dict(getattr(exc, "evidence", {}) or {}),
             "secret_value_observed": False,
             "production_touched": False,
         }, ensure_ascii=False, sort_keys=True), file=sys.stderr)
