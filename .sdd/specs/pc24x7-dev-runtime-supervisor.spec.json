@@ -2,7 +2,7 @@
   "feature_name": "pc24x7-dev-runtime-supervisor",
   "project": "ReqSys v2 Enterprise — runtime DEV autônomo",
   "created_at": "2026-09-20",
-  "updated_at": "2026-10-21",
+  "updated_at": "2026-12-21",
   "phase": "implementation",
   "approvals": {
     "requirements": true,
@@ -30,5 +30,6 @@
       "tests/test_pc24x7_dev_runtime_supervisor.py"
     ],
     "evidence_contract": "Supervisor deve executar sem privilégio elevado, manter apenas DEV, evitar prompts repetidos de consentimento e preservar Cloudflare como contingência enquanto Funnel não for permitido. Instalação que falhe em schtasks /Run deve retornar erro (exit 2) com trigger_failed; sucesso de /Run indica apenas registered_pending_runtime_verification, runtime_verified=false; LogonType interativo efetivo deve ser relido e reportado, nunca tratado como autonomia 24x7. E2E físico permanece pendente."
-  }
+  },
+  "increment_2026_12_21": "Incremento 2026-12-21: descoberta api/frontend/nginx por labels Compose do projeto canônico, prova de binding/working_dir comum e fail-fast com parcial registrado."
 }
