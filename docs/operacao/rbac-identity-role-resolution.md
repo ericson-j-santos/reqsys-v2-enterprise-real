@@ -8,7 +8,15 @@ Separar autenticação de autorização. O Microsoft Entra ID ou certificado pro
 
 1. `REQSYS_ROLE_BINDINGS`: JSON com identidade exata -> papel ReqSys.
 2. App Roles do Entra ID, mapeadas por `REQSYS_ENTRA_ROLE_MAP`.
-3. `REQSYS_DEFAULT_ROLE`, limitado a papel não privilegiado. O default é `analista`; `admin` como default é rejeitado e rebaixado para `analista`.
+
+Não existe papel padrão (IAM-009): identidade autenticada sem uma dessas
+autorizações explícitas, com papel desconhecido, com configuração inválida ou
+sem identidade recebe `403`, sem emissão de token, e a tentativa é auditada
+(`LOGIN_NEGADO_SEM_AUTORIZACAO`, identidade mascarada). `REQSYS_DEFAULT_ROLE`
+não concede acesso. O login demo é a única exceção isolada: só quando
+habilitado fora de produção ele concede `analista` com `role_source=demo_login`;
+Azure e certificado nunca usam esse caminho, e a renovação de sessão demo é
+negada se o demo estiver desabilitado.
 
 Papéis aceitos: `admin`, `analista`, `auditor`, `gestor`.
 
@@ -42,7 +50,7 @@ A resposta autenticada informa `role_source`, com um dos valores:
 
 - `configured_identity`
 - `entra_app_role`
-- `default_fail_closed`
+- `demo_login` (somente login demo fora de produção)
 
 Nenhum valor de `REQSYS_ROLE_BINDINGS`, token ou claim sensível deve ser emitido em log. Logs podem registrar apenas identidade mascarada, papel e `role_source`.
 
@@ -50,7 +58,8 @@ Nenhum valor de `REQSYS_ROLE_BINDINGS`, token ou claim sensível deve ser emitid
 
 - identidade explicitamente configurada recebe o papel configurado;
 - App Role Entra reconhecida resolve o papel correspondente;
-- identidade sem mapeamento não recebe `admin`;
-- JSON inválido ou papel desconhecido falha fechado;
-- `REQSYS_DEFAULT_ROLE=admin` não concede privilégio;
+- identidade sem mapeamento recebe `403` sem token (não recebe papel algum);
+- JSON inválido ou papel desconhecido sem outra autorização recebe `403` sem token;
+- `REQSYS_DEFAULT_ROLE` (qualquer valor) não concede acesso;
+- tentativa negada é auditada sem PII em claro;
 - endpoints administrativos permanecem protegidos no backend, independentemente do estado do frontend.

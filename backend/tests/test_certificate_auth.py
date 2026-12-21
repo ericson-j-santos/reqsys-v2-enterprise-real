@@ -55,7 +55,9 @@ def test_certificate_challenge_desligado_retorna_503():
         settings.certificate_login_enabled = original
 
 
-def test_certificate_login_valido_emite_token():
+def test_certificate_login_valido_emite_token(monkeypatch):
+    # IAM-009: certificado prova identidade; papel exige binding explícito.
+    monkeypatch.setenv('REQSYS_ROLE_BINDINGS', '{"cert.user@example.com":"analista"}')
     original_enabled = settings.certificate_login_enabled
     original_trust_store = settings.certificate_trust_store_path
     original_allowed_issuers = settings.certificate_allowed_issuers
@@ -87,7 +89,8 @@ def test_certificate_login_valido_emite_token():
         settings.certificate_allowed_issuers = original_allowed_issuers
 
 
-def test_certificate_desafio_nao_pode_ser_reutilizado():
+def test_certificate_desafio_nao_pode_ser_reutilizado(monkeypatch):
+    monkeypatch.setenv('REQSYS_ROLE_BINDINGS', '{"cert.user@example.com":"analista"}')
     original_enabled = settings.certificate_login_enabled
     settings.certificate_login_enabled = True
     reset_challenges()

@@ -19,7 +19,7 @@ from app.services.certificate_auth import (
     validar_login_certificado,
 )
 from app.services.rbac import permissoes
-from app.services.role_resolution import resolver_papel
+from app.services.role_resolution import PapelResolvido, resolver_papel
 from app.services.session_management import invalidate_all, snapshot
 
 logger = logging.getLogger('reqsys.security')
@@ -40,8 +40,44 @@ def _nome_from_email(email: str) -> str:
     return ' '.join(p.capitalize() for p in parts) if len(parts) > 1 else prefix.capitalize()
 
 
-def _usuario_autorizado(email: str, nome: str, *, entra_roles=None, extras: dict | None = None) -> tuple[dict, str]:
+_PAPEIS_AUTORIZADOS = frozenset({'admin', 'analista', 'auditor', 'gestor'})
+
+
+def _usuario_autorizado(
+    email: str,
+    nome: str,
+    *,
+    entra_roles=None,
+    extras: dict | None = None,
+    db: Session | None = None,
+    demo: bool = False,
+) -> tuple[dict, str]:
     resolucao = resolver_papel(email, entra_roles=entra_roles)
+    if resolucao is None and demo:
+        # Demo isolada: só o endpoint demo (já bloqueado em produção por
+        # `_demo_login_is_enabled`) concede o papel mínimo, com origem própria.
+        # Azure/certificado nunca passam por aqui.
+        resolucao = PapelResolvido('analista', 'demo_login')
+    if resolucao is None:
+        # IAM-009: autenticado sem autorização explícita não recebe papel nem
+        # token. A tentativa é auditada de forma persistente, sem PII em claro.
+        identidade_mascarada = mascarar_email(email)
+        logger.warning('login_negado_sem_autorizacao email=%s', identidade_mascarada)
+        if db is not None:
+            registrar_evento(
+                db,
+                obter_correlation_id(),
+                identidade_mascarada,
+                'LOGIN_NEGADO_SEM_AUTORIZACAO',
+                'usuario',
+                identidade_mascarada,
+                payload_minimo='{"motivo":"sem_autorizacao_explicita"}',
+            )
+        raise HTTPException(
+            403,
+            'Usuário autenticado sem autorização de acesso ao ReqSys. '
+            'Solicite a concessão de um papel ao administrador.',
+        )
     state = snapshot()
     usuario = {
         'email': email,
@@ -120,7 +156,7 @@ def login_azure(body: AzureLoginInput, request: Request, db: Session = Depends(g
     info = extrair_usuario(claims)
     email = info['email']
     nome = info['nome']
-    usuario, papel = _usuario_autorizado(email, nome, entra_roles=claims.get('roles', []))
+    usuario, papel = _usuario_autorizado(email, nome, entra_roles=claims.get('roles', []), db=db)
 
     logger.info(
         'azure_login ip=%s email=%s papel=%s role_source=%s',
@@ -130,7 +166,7 @@ def login_azure(body: AzureLoginInput, request: Request, db: Session = Depends(g
         usuario['role_source'],
     )
     registrar_evento(db, obter_correlation_id(), email, 'LOGIN_AZURE', 'usuario', email)
-    token = criar_token({'sub': email, 'papel': papel})
+    token = criar_token({'sub': email, 'papel': papel, 'role_source': usuario['role_source'], 'entra_roles': list(claims.get('roles') or [])})
     return ok({'access_token': token, 'token_type': 'bearer', 'usuario': usuario})
 
 
@@ -185,7 +221,7 @@ def login_azure_code(body: AzureCodeInput, request: Request, db: Session = Depen
     info = extrair_usuario(claims)
     email = info['email']
     nome = info['nome']
-    usuario, papel = _usuario_autorizado(email, nome, entra_roles=claims.get('roles', []))
+    usuario, papel = _usuario_autorizado(email, nome, entra_roles=claims.get('roles', []), db=db)
 
     logger.info(
         'azure_pkce_login ip=%s email=%s papel=%s role_source=%s',
@@ -195,7 +231,7 @@ def login_azure_code(body: AzureCodeInput, request: Request, db: Session = Depen
         usuario['role_source'],
     )
     registrar_evento(db, obter_correlation_id(), email, 'LOGIN_AZURE_PKCE', 'usuario', email)
-    token = criar_token({'sub': email, 'papel': papel})
+    token = criar_token({'sub': email, 'papel': papel, 'role_source': usuario['role_source'], 'entra_roles': list(claims.get('roles') or [])})
     return ok({'access_token': token, 'token_type': 'bearer', 'usuario': usuario})
 
 
@@ -229,6 +265,7 @@ def certificate_verify(body: CertificateVerifyInput, request: Request, db: Sessi
     usuario, papel = _usuario_autorizado(
         email,
         identidade.display_name,
+        db=db,
         extras={
             'auth_provider': 'certificate',
             'certificate_subject': identidade.subject,
@@ -243,7 +280,7 @@ def certificate_verify(body: CertificateVerifyInput, request: Request, db: Sessi
         usuario['role_source'],
     )
     registrar_evento(db, obter_correlation_id(), email, 'LOGIN_CERTIFICADO', 'usuario', email)
-    token = criar_token({'sub': email, 'papel': papel, 'auth_provider': 'certificate'})
+    token = criar_token({'sub': email, 'papel': papel, 'role_source': usuario['role_source'], 'auth_provider': 'certificate'})
     return ok({'access_token': token, 'token_type': 'bearer', 'usuario': usuario})
 
 
@@ -286,7 +323,7 @@ def login(body: LoginInput, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(403, 'Login demo desabilitado neste ambiente')
 
     email = str(body.email)
-    usuario, papel = _usuario_autorizado(email, _nome_from_email(email))
+    usuario, papel = _usuario_autorizado(email, _nome_from_email(email), db=db, demo=True)
     logger.info(
         'demo_login ip=%s email=%s papel=%s role_source=%s',
         request.client.host if request.client else '?',
@@ -295,7 +332,7 @@ def login(body: LoginInput, request: Request, db: Session = Depends(get_db)):
         usuario['role_source'],
     )
     registrar_evento(db, obter_correlation_id(), email, 'LOGIN_DEMO', 'usuario', email)
-    token = criar_token({'sub': email, 'papel': papel})
+    token = criar_token({'sub': email, 'papel': papel, 'role_source': usuario['role_source']})
     return ok({'access_token': token, 'token_type': 'bearer', 'usuario': usuario})
 
 
@@ -314,8 +351,26 @@ def current_session(user: dict = Depends(get_current_user)):
 
 @router.post('/session/refresh')
 def refresh_session(user: dict = Depends(get_current_user)):
+    # `get_current_user` já valida epoch/authz_version (revogação global).
+    # A renovação também não pode ressuscitar papel desconhecido nem sessão
+    # demo depois que o login demo foi desabilitado (ex.: produção).
     papel = str(user.get('papel') or '')
+    if not user.get('sub') or papel not in _PAPEIS_AUTORIZADOS:
+        raise HTTPException(403, 'Sessão sem papel autorizado; autentique-se novamente')
+    if user.get('role_source') == 'demo_login' and not _demo_login_is_enabled():
+        raise HTTPException(403, 'Login demo desabilitado neste ambiente')
+    if user.get('role_source') in ('configured_identity', 'entra_app_role'):
+        # Re-resolve a autorização atual: binding removido ou mapa Entra
+        # alterado desde a emissão não é contornado pela renovação.
+        resolucao = resolver_papel(str(user.get('sub')), entra_roles=user.get('entra_roles'))
+        if resolucao is None:
+            raise HTTPException(403, 'Autorização revogada; autentique-se novamente')
+        papel = resolucao.papel
     token_payload = {'sub': user.get('sub'), 'papel': papel}
+    if user.get('role_source'):
+        token_payload['role_source'] = user.get('role_source')
+    if user.get('entra_roles'):
+        token_payload['entra_roles'] = user.get('entra_roles')
     if user.get('auth_provider'):
         token_payload['auth_provider'] = user.get('auth_provider')
 
