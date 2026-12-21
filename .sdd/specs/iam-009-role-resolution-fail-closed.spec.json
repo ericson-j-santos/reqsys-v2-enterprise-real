@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0",
+  "feature_name": "IAM-009 Role Resolution Fail-Closed",
+  "status": "implemented_pending_ci",
+  "approvals": {
+    "requirements": true
+  },
+  "sdd_gate": {
+    "tests": [
+      "backend/tests/test_role_resolution.py",
+      "backend/tests/test_auth_critical_paths.py",
+      "backend/tests/test_certificate_auth.py",
+      "backend/tests/test_azure_auth.py"
+    ],
+    "evidence_contract": "Sem binding explícito ou App Role Entra mapeada não há papel nem token (403 auditado sem PII); REQSYS_DEFAULT_ROLE não concede acesso; demo isolada fora de produção com role_source=demo_login; refresh não contorna revogação global nem autorização removida."
+  },
+  "traceability": {
+    "pull_request": 3175,
+    "documentation": "docs/operacao/rbac-identity-role-resolution.md"
+  },
+  "risk": {
+    "production": false,
+    "deploy": false,
+    "merge": false,
+    "secrets": false
+  }
+}
