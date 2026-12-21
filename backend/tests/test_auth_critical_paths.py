@@ -306,18 +306,33 @@ def test_refresh_demo_bloqueado_quando_demo_desabilitado():
 
 
 def test_refresh_apos_invalidate_all_retorna_401_sem_token():
-    from app.core.security import criar_token
-    from app.services.session_management import invalidate_all
+    # Token emitido antes de um invalidate_all carrega session_epoch anterior
+    # ao vigente. Sem mutar o estado global compartilhado da suite.
+    from datetime import datetime, timedelta, timezone
 
-    token = criar_token(
-        {"sub": "usuario@example.com", "papel": "analista", "role_source": "entra_app_role",
-         "entra_roles": ["ReqSys.Analyst"]}
-    )
-    invalidate_all(actor="a***@example.com", reason="teste de revogacao global", correlation_id="corr-test-iam009")
+    import jwt
+
+    from app.core.config import settings
+    from app.services.session_management import snapshot
+
+    agora = datetime.now(timezone.utc)
+    payload = {
+        "sub": "usuario@example.com",
+        "papel": "analista",
+        "role_source": "entra_app_role",
+        "entra_roles": ["ReqSys.Analyst"],
+        "iat": agora,
+        "exp": agora + timedelta(minutes=30),
+        "session_epoch": snapshot().session_epoch - 1,
+    }
+    if settings.jwt_issuer:
+        payload["iss"] = settings.jwt_issuer
+    if settings.jwt_audience:
+        payload["aud"] = settings.jwt_audience
+    token = jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
     res = client.post("/v1/auth/session/refresh", headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 401
     assert "access_token" not in res.text
-
 
 def test_refresh_com_binding_removido_retorna_403_sem_token():
     from app.core.security import criar_token
