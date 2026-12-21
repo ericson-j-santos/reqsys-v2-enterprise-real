@@ -85,10 +85,46 @@ Não reduza o intervalo sem recalcular esse orçamento. Execuções manuais são
 operacionais e devem permanecer excepcionais, pois também consomem a cota do
 canal público.
 
-Antes de executar o instalador, confira se os nomes de containers em
-`pc24x7_dev_runtime_supervisor.py` correspondem ao deployment ativo. O instalador
-copia esses scripts para `%LOCALAPPDATA%`; não o use para alterar somente a
-cadência quando houver drift entre a fonte e o runtime endurecido instalado.
+O supervisor não usa nomes hardcoded de container: descobre `api`, `frontend`
+e `nginx` somente pelos labels Compose do projeto canônico
+`wt-pc24x7-piloto` (`docker ps -a` + `docker inspect`), exige exatamente um
+candidato por serviço, `working_dir` consistente entre os serviços e binding
+configurado `8000->8210` (api) / `80->8083` (nginx) e frontend sem porta
+publicada (`PortBindings` vazio/null). Timeout/spawn/inspect malformado viram
+código sanitizado; falha de start é fail-fast (não inicia os seguintes) com
+parcial registrado. Ausência, ambiguidade ou
+identidade não provada falha fechado sem iniciar nenhum container — em
+particular, nunca inicia o projeto legado `reqsys-live`. A evidência do
+supervisor é sanitizada (contagens e códigos, sem IDs/nomes/caminhos). O
+instalador copia esses scripts para `%LOCALAPPDATA%`; após atualizar a fonte,
+reinstale para o runtime instalado acompanhar — drift entre fonte e instalado
+significa que a correção ainda não está ativa no host.
+
+Na reconciliação Teams DEV (`reconcile_pc24x7_teams_dev_runtime.py`), a
+descoberta da API distingue container ausente
+(`public_api_container_missing`) de ambíguo
+(`public_api_container_ambiguous`), com contagens running/stopped no evidence
+(sem IDs/caminhos). Exatamente um candidato parado só é iniciado após provar
+identidade por labels project/service/`working_dir`/`config_files`, overrides
+admin/public (ou prova pelos siblings frontend+nginx, conforme contrato) e
+binding configurado `8000->8210` via `HostConfig.PortBindings`; depois o
+estado running e o binding real (`docker port`) são relidos. Identidade não
+provada ou ambiguidade falha fechado sem mutação; start tentado aparece em
+`mutation_state`/`start_attempted`, nunca como `not_attempted`.
+
+O resolver do locator mantém `no_valid_fresh_signed_locator` como código
+principal e emite diagnóstico sanitizado (`--diagnostic-output`) com
+`reason` em `no_messages`, `locator_expired`, `invalid_signature`,
+`invalid_contract`, `http_error` ou `transport_error`, mais contagens — sem
+URL, payload ou tópico. Mensagens com título divergente são ignoradas por
+contrato: se só houver essas, o diagnóstico é `no_messages`. O workflow de readiness publica esse diagnóstico como
+artifact mesmo em falha, sem afrouxar o fail-closed.
+
+Na notificação de commit ao Teams, a evidência sanitizada
+`delivery-evidence.json` vincula `run_id`, SHA, ambiente `dev`, rota e
+`message_id` (sem destino, URL, token ou corpo). `delivery_state` só é
+`provider_accepted` com sucesso + HTTP 2xx + `message_id`; caso contrário é
+`unverified` e a entrega não deve ser declarada — não há recibo independente.
 
 ### Relay emergencial da mesma mensagem assinada
 

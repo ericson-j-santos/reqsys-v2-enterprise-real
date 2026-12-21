@@ -186,8 +186,50 @@ jobs:
             '--sync-ref', 'origin/main',
             '--require-runner-version-preflight'
           )
-          $raw = & $python $launcher @parameters
-          if ($LASTEXITCODE -ne 0) { throw 'SESSION_LAUNCH_FAILED' }
+          $stderrFile = Join-Path $temp 'session-launcher.stderr.txt'
+          $previousPreference = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          $raw = & $python $launcher @parameters 2> $stderrFile
+          $launcherExit = $LASTEXITCODE
+          $ErrorActionPreference = $previousPreference
+          if ($launcherExit -ne 0) {
+            # Evidência sanitizada: só campos allowlisted do JSON do launcher;
+            # stdout/stderr crus nunca vão ao log nem ao artifact.
+            $reason = 'session_launcher_exit_nonzero'
+            $phase = $null
+            $candidates = @($raw) + @(Get-Content -LiteralPath $stderrFile -ErrorAction SilentlyContinue)
+            foreach ($line in $candidates) {
+              try { $parsed = ([string]$line) | ConvertFrom-Json } catch { continue }
+              foreach ($field in @('error_code', 'code', 'reason_code', 'result')) {
+                $value = [string]$parsed.$field
+                if ($value -match '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$') { $reason = $value }
+              }
+              $phaseValue = [string]$parsed.phase
+              if ($phaseValue -match '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$') { $phase = $phaseValue }
+            }
+            $evidence = [ordered]@{
+              status = 'session_launch_failed'
+              reason_code = $reason
+              phase = $phase
+              launcher_exit_code = $launcherExit
+              environment = 'dev'
+              source_sha = '${{ github.sha }}'
+              correlation_id = $env:CORRELATION_ID
+              session_validated = $false
+              deployment_performed = $false
+              runtime_mutated = $false
+              production_touched = $false
+              secret_value_exposed = $false
+            }
+            $evidencePath = Join-Path $env:GITHUB_WORKSPACE 'artifacts\pc24x7-public-dev\evidence.json'
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $evidencePath) | Out-Null
+            [System.IO.File]::WriteAllText(
+              $evidencePath, (($evidence | ConvertTo-Json -Depth 4) + [Environment]::NewLine),
+              [System.Text.UTF8Encoding]::new($false)
+            )
+            Write-Host ("SESSION_LAUNCH_FAILED reason_code=$reason phase=$phase exit_code=$launcherExit")
+            throw 'SESSION_LAUNCH_FAILED'
+          }
           $session = @($raw)[-1] | ConvertFrom-Json
           if ($session.result -ne 'SESSION_LAUNCH_OK' -or $session.state_validated -ne $true) {
             throw 'SESSION_LAUNCH_BLOCKED'

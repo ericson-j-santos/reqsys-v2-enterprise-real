@@ -67,3 +67,5 @@ Em PR, apenas o contrato/testes podem rodar; nenhuma chamada real ao runtime Tea
 9. Testes de regressão validam a composição do prefixo público no bootstrap e no E2E.
 10. O bootstrap registra evidência sanitizada distinta para `pc24x7_runtime_probe_failed` e `pc24x7_runtime_sha_mismatch`.
 11. Após eventual merge autorizado e publicação DEV autorizada no PC24x7, reexecutar bootstrap via gateway; somente se `READY`, executar E2E no mesmo SHA do runtime.
+
+12. O resolver preserva `no_valid_fresh_signed_locator` como código principal e emite diagnóstico sanitizado (`--diagnostic-output`) distinguindo `no_messages`, `locator_expired`, `invalid_signature`, `invalid_contract`, `http_error` e `transport_error`, com contagens e sem URL/payload/tópico. O workflow de readiness publica o diagnóstico como artifact mesmo em falha, sem afrouxar o fail-closed.

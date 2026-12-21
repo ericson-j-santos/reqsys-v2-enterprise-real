@@ -216,10 +216,7 @@ jobs:
               "pc24x7-dev-locator-recovery" if recovered else "pc24x7-dev-locator-alert",
           ]
           completed = subprocess.run(command, text=True, capture_output=True, check=False)
-          if completed.stdout:
-              print(completed.stdout)
-          if completed.stderr:
-              print(completed.stderr, file=sys.stderr)
+          print(json.dumps({"route": "webhook_fallback", "returncode": completed.returncode}, sort_keys=True))
           if completed.returncode != 0:
               raise SystemExit(completed.returncode)
 
@@ -681,6 +678,7 @@ jobs:
         id: notify
         env:
           RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
           DELIVERY_MODE: ${{ steps.teams-config.outputs.delivery_mode }}
           TEAMS_GATEWAY_DESTINO_ID: ${{ secrets.TEAMS_GATEWAY_DESTINO_ID }}
           TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
@@ -692,6 +690,7 @@ jobs:
           
           import json
           import os
+          import re
           import subprocess
           import sys
           import tempfile
@@ -820,6 +819,75 @@ jobs:
                   "commit-notification-fallback",
               ]
           
+          def sanitized_id(value):
+              if not isinstance(value, str):
+                  return None
+              value = value.strip()
+              if not value or len(value) > 512 or any(ch.isspace() for ch in value):
+                  return None
+              return value
+
+          def sanitized_message_id(value):
+              # Só message_id explícito dos schemas reais (gateway/webhook),
+              # formato restrito: sem @, URL, barra ou espaço.
+              value = sanitized_id(value)
+              if value is None or not re.fullmatch(
+                  r"[A-Za-z0-9][A-Za-z0-9._~:+-]*", value
+              ):
+                  return None
+              return value
+
+          def parsed_status_code(value):
+              if isinstance(value, bool) or value is None:
+                  return None
+              try:
+                  return int(value)
+              except (TypeError, ValueError):
+                  return None
+
+          def write_delivery_evidence(result):
+              # Evidência sanitizada: sem destino, URL, token ou corpo.
+              provider = result.get("provider_response") if isinstance(result.get("provider_response"), dict) else {}
+              response = result.get("response") if isinstance(result.get("response"), dict) else {}
+              message_id = sanitized_message_id(
+                  result.get("message_id")
+                  or provider.get("message_id")
+                  or response.get("message_id")
+              )
+              status_code = parsed_status_code(result.get("status_code"))
+              success = bool(result.get("success"))
+              delivery_state = (
+                  "provider_accepted"
+                  if success
+                  and status_code is not None
+                  and 200 <= status_code < 300
+                  and message_id
+                  else "unverified"
+              )
+              evidence = {
+                  "schema_version": "1.0.0",
+                  "contract": "reqsys-teams-commit-notification-delivery-evidence",
+                  "run_id": int(os.environ["RUN_ID"]),
+                  "sha": os.environ["SHA"],
+                  "environment": "dev",
+                  "route": delivery_mode,
+                  "success": success,
+                  "status_code": status_code,
+                  "message_id": message_id,
+                  "correlation_id": sanitized_id(result.get("correlation_id")),
+                  "delivery_state": delivery_state,
+                  "independent_receipt": False,
+                  "production_touched": False,
+                  "secret_value_exposed": False,
+              }
+              target = Path("artifacts/teams-commit-notification/delivery-evidence.json")
+              target.parent.mkdir(parents=True, exist_ok=True)
+              target.write_text(
+                  json.dumps(evidence, ensure_ascii=False, indent=2) + "\n",
+                  encoding="utf-8",
+              )
+              return evidence
+
           completed = subprocess.run(
               command,
               text=True,
@@ -827,35 +895,81 @@ jobs:
               check=False,
           )
           Path(card_path).unlink(missing_ok=True)
-          if completed.stdout:
-              print(completed.stdout)
-          if completed.stderr:
-              print(completed.stderr, file=sys.stderr)
+
+          # Parse defensivo mesmo com returncode != 0: preserva
+          # status/message_id/correlation parseáveis; JSON inválido vira
+          # evidence unverified sanitizada. stdout/stderr/result crus nunca
+          # são impressos (podem conter destino/PII/URL/token/corpo).
+          result = {}
+          try:
+              if delivery_mode == "gateway":
+                  if evidence_path.is_file():
+                      parsed = json.loads(evidence_path.read_text(encoding="utf-8"))
+                      if isinstance(parsed, dict):
+                          result = parsed
+                  evidence_path.unlink(missing_ok=True)
+                  provider = result.get("provider_response") if isinstance(result.get("provider_response"), dict) else {}
+                  result["success"] = bool(result.get("entregue"))
+                  if result.get("status_code") is None:
+                      result["status_code"] = provider.get("status_code")
+                  if not result.get("correlation_id"):
+                      result["correlation_id"] = provider.get("correlation_id")
+              else:
+                  parsed = json.loads(completed.stdout)
+                  if isinstance(parsed, dict):
+                      result = parsed
+          except (OSError, json.JSONDecodeError):
+              result = {}
+
+          evidence = write_delivery_evidence({
+              **result,
+              "success": bool(result.get("success")) and completed.returncode == 0,
+          })
+          print(json.dumps({
+              "route": delivery_mode,
+              "returncode": completed.returncode,
+              "success": evidence["success"],
+              "status_code": evidence["status_code"],
+              "delivery_state": evidence["delivery_state"],
+              "message_id_present": bool(evidence["message_id"]),
+              "correlation_id": evidence["correlation_id"],
+          }, sort_keys=True))
+
           if completed.returncode != 0:
               raise SystemExit(completed.returncode)
-          
-          if delivery_mode == "gateway":
-              result = json.loads(evidence_path.read_text(encoding="utf-8"))
-              evidence_path.unlink(missing_ok=True)
-              result["success"] = bool(result.get("entregue"))
-              result["status_code"] = result.get("status_code") or result.get("provider_response", {}).get("status_code")
-              result["correlation_id"] = result.get("correlation_id") or result.get("provider_response", {}).get("correlation_id")
-          else:
-              result = json.loads(completed.stdout)
-          
           if not result.get("success"):
-              raise SystemExit(f"Teams não confirmou envio pela rota {delivery_mode}: {result}")
+              raise SystemExit(
+                  f"Teams não confirmou envio pela rota {delivery_mode} "
+                  "(delivery_state=unverified)"
+              )
           status_code = result.get("status_code")
-          if status_code is not None and not 200 <= int(status_code) < 300:
-              raise SystemExit(f"Teams retornou HTTP inesperado: {status_code}")
-          
+          if status_code is not None and not (
+              evidence["status_code"] is not None
+              and 200 <= evidence["status_code"] < 300
+          ):
+              raise SystemExit(
+                  "Teams retornou status_code inválido ou HTTP inesperado "
+                  "(delivery_state=unverified)"
+              )
+
           correlation_id = result.get("correlation_id", "n/a")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write("notification_skipped=false\n")
               output.write(f"delivery_route={delivery_mode}\n")
               output.write(f"correlation_id={correlation_id}\n")
               output.write(f"status_code={status_code or 'accepted'}\n")
+              output.write(f"delivery_state={evidence['delivery_state']}\n")
+              output.write(f"message_id_present={str(bool(evidence['message_id'])).lower()}\n")
           PY
+
+      - name: Publicar evidência sanitizada de entrega Teams
+        if: always() && steps.admission.outputs.notify == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4.6.2
+        with:
+          name: teams-commit-notification-delivery-${{ github.run_id }}
+          path: artifacts/teams-commit-notification/delivery-evidence.json
+          if-no-files-found: ignore
+          retention-days: 90
 
       - name: Registrar evidência
         if: always()
@@ -883,7 +997,13 @@ jobs:
               echo "- Status: ignorado — sem mudança material"
               echo "- Motivo: ${{ steps.notify.outputs.skip_reason }}"
             elif [[ "${{ steps.notify.outcome }}" == "success" ]]; then
-              echo "- Status: entregue/aceito"
+              if [[ "${{ steps.notify.outputs.delivery_state }}" == "provider_accepted" ]]; then
+                echo "- Status: aceito pelo provedor (message_id registrado; sem recibo independente)"
+              else
+                echo "- Status: envio retornou sucesso, mas entrega NÃO verificada (sem message_id e/ou HTTP 2xx completo) — não declarar entregue"
+              fi
+              echo "- Delivery state: ${{ steps.notify.outputs.delivery_state }}"
+              echo "- Message ID presente: ${{ steps.notify.outputs.message_id_present }}"
               echo "- HTTP: ${{ steps.notify.outputs.status_code }}"
               echo "- Correlation ID: ${{ steps.notify.outputs.correlation_id }}"
               if [[ "${{ steps.notify.outputs.delivery_route }}" == "webhook_fallback" ]]; then

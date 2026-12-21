@@ -643,3 +643,18 @@ def test_study_mode_requires_session_launcher_and_command_gateway():
     assert "'--expected-head', '${{ github.sha }}'".replace("\\", "") in raw
     assert "inputs.mode == 'public-static'" in raw
     assert "python scripts/noteri_study_mode_dev_reconcile.py" not in raw
+
+
+def test_session_launch_failure_writes_sanitized_evidence():
+    raw = WORKFLOW.read_text(encoding="utf-8")
+    start = raw.index("Bootstrap isolated and governed Desktop session")
+    block = raw[start:raw.index("Inventory public DEV through governed Gateway", start)]
+    assert "session-launcher.stderr.txt" in block
+    assert "status = 'session_launch_failed'" in block
+    assert "reason_code = $reason" in block
+    assert "launcher_exit_code = $launcherExit" in block
+    assert "secret_value_exposed = $false" in block
+    assert "artifacts\\pc24x7-public-dev\\evidence.json" in block
+    # stdout/stderr crus do launcher nunca são impressos.
+    assert "Write-Host $raw" not in block
+    assert "Get-Content -LiteralPath $stderrFile -Raw" not in block

@@ -44,6 +44,51 @@ class TeamsCommitNotificationFallbackContractTest(unittest.TestCase):
         self.assertNotIn("continue-on-error:", self.text)
         self.assertNotIn("concurrency:", self.text)
 
+    def test_evidencia_entrega_sanitizada_com_delivery_state(self) -> None:
+        self.assertIn("def write_delivery_evidence(result):", self.text)
+        self.assertIn('"delivery_state": delivery_state', self.text)
+        self.assertIn('"provider_accepted"', self.text)
+        self.assertIn('"unverified"', self.text)
+        self.assertIn('"message_id": message_id', self.text)
+        self.assertIn('"run_id": int(os.environ["RUN_ID"])', self.text)
+        self.assertIn('"sha": os.environ["SHA"]', self.text)
+        self.assertIn('"environment": "dev"', self.text)
+        self.assertIn('"route": delivery_mode', self.text)
+        self.assertIn('"independent_receipt": False', self.text)
+        self.assertIn(
+            "artifacts/teams-commit-notification/delivery-evidence.json", self.text
+        )
+        self.assertIn("teams-commit-notification-delivery-", self.text)
+        self.assertIn("delivery_state=", self.text)
+        self.assertNotIn("entregue/aceito", self.text)
+        # Log sanitizado: nunca stdout/stderr/result crus do envio.
+        notify_job = self.text.split("  notify-teams:", 1)[1]
+        self.assertNotIn("print(completed.stdout)", notify_job)
+        self.assertNotIn("print(completed.stderr", notify_job)
+        self.assertNotIn("{result}", notify_job)
+        # message_id só explícito, sem fallback id genérico.
+        self.assertIn("def sanitized_message_id(value):", self.text)
+        self.assertNotIn('provider.get("id")', self.text)
+        self.assertNotIn('response.get("id")', self.text)
+        # Evidence preservada em falha/JSON inválido.
+        self.assertIn("except (OSError, json.JSONDecodeError):", self.text)
+        self.assertIn("def parsed_status_code(value):", self.text)
+        self.assertIn("não declarar entregue", self.text)
+        evidence_block = self.text.split("def write_delivery_evidence", 1)[1].split(
+            "completed = subprocess.run", 1
+        )[0]
+        for forbidden in (
+            "TEAMS_GATEWAY_DESTINO_ID",
+            "TEAMS_WEBHOOK_URL",
+            "TEAMS_WEBHOOK_RECIPIENT",
+            '"destino"',
+            '"url"',
+            '"token"',
+            '"message":',
+            '"texto"',
+        ):
+            self.assertNotIn(forbidden, evidence_block)
+
     def test_download_de_artefato_remove_auth_em_redirect_externo(self) -> None:
         self.assertIn("class StripAuthorizationOnCrossHostRedirect", self.text)
         self.assertIn("urlsplit(req.full_url).netloc.casefold()", self.text)
