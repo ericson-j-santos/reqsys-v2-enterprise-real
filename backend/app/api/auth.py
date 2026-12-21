@@ -63,7 +63,7 @@ def _usuario_autorizado(
         # IAM-009: autenticado sem autorização explícita não recebe papel nem
         # token. A tentativa é auditada de forma persistente, sem PII em claro.
         identidade_mascarada = mascarar_email(email)
-        logger.warning('login_negado_sem_autorizacao email=%s', identidade_mascarada)
+        logger.warning('login_negado_sem_autorizacao motivo=sem_autorizacao_explicita')
         if db is not None:
             registrar_evento(
                 db,
@@ -364,8 +364,12 @@ def refresh_session(user: dict = Depends(get_current_user)):
     role_source = user.get('role_source')
     if role_source not in _FONTES_PAPEL_AUTORIZADAS:
         raise HTTPException(403, 'Sessão sem origem de papel autorizada; autentique-se novamente')
-    if role_source == 'demo_login' and not _demo_login_is_enabled():
-        raise HTTPException(403, 'Login demo desabilitado neste ambiente')
+    if role_source == 'demo_login':
+        if not _demo_login_is_enabled():
+            raise HTTPException(403, 'Login demo desabilitado neste ambiente')
+        # Sessão demo nunca carrega papel privilegiado, mesmo se o token
+        # apresentado trouxer outro papel: renovação demo é sempre analista.
+        papel = 'analista'
     if role_source in ('configured_identity', 'entra_app_role'):
         # Re-resolve a autorização atual: binding removido ou mapa Entra
         # alterado desde a emissão não é contornado pela renovação. O novo

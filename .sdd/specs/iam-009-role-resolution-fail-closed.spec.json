@@ -10,7 +10,8 @@
       "backend/tests/test_role_resolution.py",
       "backend/tests/test_auth_critical_paths.py",
       "backend/tests/test_certificate_auth.py",
-      "backend/tests/test_azure_auth.py"
+      "backend/tests/test_azure_auth.py",
+      "backend/tests/test_auth_session_security_api.py"
     ],
     "evidence_contract": "Sem binding explícito ou App Role Entra mapeada não há papel nem token (403 auditado sem PII, correlation_id persistido); REQSYS_DEFAULT_ROLE não concede acesso; demo isolada fora de produção com role_source=demo_login; refresh nega token legado sem role_source válido, grava origem re-resolvida e não contorna revogação global nem autorização removida."
   },
@@ -29,6 +30,21 @@
       "id": "entra_app_role_revocation_not_captured_on_refresh",
       "status": "pending_owner_acceptance",
       "detail": "Refresh re-resolve com entra_roles do token; revogação de atribuição no Entra só é capturada em novo login ou invalidate_all. Idade absoluta máxima da cadeia de sessão não definida (decisão de política pendente, sem prazo inventado)."
+    },
+    {
+      "id": "demo_login_with_explicit_binding",
+      "status": "pending_owner_decision",
+      "detail": "Login demo de identidade com binding explicito resolve pelo binding (precedencia atual) e pode receber papel privilegiado fora de producao; refresh demo ja e forcado para analista. Decidir se login demo deve ser sempre analista."
+    },
+    {
+      "id": "partially_invalid_role_config",
+      "status": "pending_owner_decision",
+      "detail": "Configuracao parcialmente invalida nao nega tudo: JSON invalido de uma fonte e ignorado e a outra fonte valida ainda concede; entradas com papel invalido sao filtradas. Decidir se qualquer configuracao invalida deve negar todas as concessoes."
+    },
+    {
+      "id": "legacy_token_direct_use",
+      "status": "pending_owner_decision",
+      "detail": "Token legado sem role_source ainda e aceito em uso direto (get_current_user) ate expiracao ou invalidate_all, embora o refresh seja negado. Decidir se o uso direto tambem deve ser negado de imediato."
     }
   ],
   "promotion_conditions": [

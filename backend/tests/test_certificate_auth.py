@@ -159,13 +159,19 @@ def test_certificate_sem_binding_retorna_403_sem_token(monkeypatch):
         key, cert_pem = _gerar_certificado_teste()
         challenge = client.post('/v1/auth/certificate/challenge').json()['data']['challenge']
         signature = key.sign(challenge.encode('utf-8'), padding.PKCS1v15(), hashes.SHA256())
-        r = client.post('/v1/auth/certificate/verify', json={
-            'certificate_pem': cert_pem,
-            'challenge': challenge,
-            'signature_base64': b64encode(signature).decode('ascii'),
-        })
+        from unittest.mock import patch
+
+        with patch('app.api.auth.registrar_evento') as mock_auditoria:
+            r = client.post('/v1/auth/certificate/verify', json={
+                'certificate_pem': cert_pem,
+                'challenge': challenge,
+                'signature_base64': b64encode(signature).decode('ascii'),
+            })
         assert r.status_code == 403
         assert 'access_token' not in r.text
+        mock_auditoria.assert_called_once()
+        assert mock_auditoria.call_args[0][3] == 'LOGIN_NEGADO_SEM_AUTORIZACAO'
+        assert 'cert.user@example.com' not in str(mock_auditoria.call_args)
     finally:
         reset_challenges()
         settings.certificate_login_enabled = original_enabled

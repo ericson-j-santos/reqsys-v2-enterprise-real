@@ -334,6 +334,7 @@ def test_refresh_apos_invalidate_all_retorna_401_sem_token():
     assert res.status_code == 401
     assert "access_token" not in res.text
 
+
 def test_refresh_com_binding_removido_retorna_403_sem_token():
     from app.core.security import criar_token
 
@@ -389,7 +390,13 @@ def test_refresh_grava_origem_re_resolvida(monkeypatch):
     assert res.status_code == 200
     assert res.json()["data"]["usuario"]["papel"] == "gestor"
     novo = jwt.decode(
-        res.json()["data"]["access_token"], options={"verify_signature": False}
+        res.json()["data"]["access_token"],
+        options={
+            "verify_signature": False,
+            "verify_aud": False,
+            "verify_iss": False,
+            "verify_exp": False,
+        },
     )
     assert novo["papel"] == "gestor"
     assert novo["role_source"] == "configured_identity"
@@ -404,8 +411,10 @@ def test_refresh_demo_habilitado_fora_producao_renova():
     settings.public_environment = "development"
     settings.allow_demo_login = True
     try:
+        # Mesmo com papel privilegiado no token apresentado, a renovação
+        # demo é forçada para analista.
         token = criar_token(
-            {"sub": "comum.demo@example.com", "papel": "analista", "role_source": "demo_login"}
+            {"sub": "comum.demo@example.com", "papel": "admin", "role_source": "demo_login"}
         )
         res = client.post("/v1/auth/session/refresh", headers={"Authorization": f"Bearer {token}"})
         assert res.status_code == 200
@@ -445,7 +454,11 @@ def test_login_azure_sem_autorizacao_auditoria_persistida_com_correlation_id(db_
     from app.models.auditoria import AuditoriaEvento
 
     settings, original = _azure_settings()
-    app.dependency_overrides[get_db] = lambda: db_session
+
+    def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
     try:
         claims_mock = {
             "sub": "azure-user-sem-papel-db",

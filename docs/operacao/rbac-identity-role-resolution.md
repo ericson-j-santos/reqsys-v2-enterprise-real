@@ -16,7 +16,8 @@ sem identidade recebe `403`, sem emissão de token, e a tentativa é auditada
 não concede acesso. O login demo é a única exceção isolada: só quando
 habilitado fora de produção ele concede `analista` com `role_source=demo_login`;
 Azure e certificado nunca usam esse caminho, e a renovação de sessão demo é
-negada se o demo estiver desabilitado.
+negada se o demo estiver desabilitado e sempre forçada para `analista`, mesmo
+se o token apresentado trouxer papel privilegiado.
 
 ## Renovação de sessão (refresh)
 
@@ -84,6 +85,22 @@ Nenhum valor de `REQSYS_ROLE_BINDINGS`, token ou claim sensível deve ser emitid
 - refresh de token legado sem `role_source` válido recebe `403` sem token;
 - refresh grava papel e `role_source` re-resolvidos;
 - endpoints administrativos permanecem protegidos no backend, independentemente do estado do frontend.
+
+## Decisões pendentes (sem política inventada)
+
+- **Demo com binding**: login demo de identidade com binding explícito hoje
+  resolve pelo binding (precedência atual) e pode receber papel privilegiado
+  fora de produção. Decidir se o login demo deve ser sempre `analista`
+  também na emissão (o refresh demo já é forçado para `analista`).
+- **Configuração parcialmente inválida**: JSON inválido de uma fonte
+  (`REQSYS_ROLE_BINDINGS` ou `REQSYS_ENTRA_ROLE_MAP`) hoje é ignorado e a
+  outra fonte válida ainda concede papel; entradas com papel inválido são
+  filtradas. Decidir se qualquer configuração inválida deve negar todas as
+  concessões.
+- **Token legado em uso direto**: token sem `role_source` válido tem o
+  refresh negado, mas ainda é aceito em uso direto até expiração ou
+  `invalidate_all`/epoch. Decidir se o uso direto também deve ser negado de
+  imediato.
 
 ## Condições de promoção
 
