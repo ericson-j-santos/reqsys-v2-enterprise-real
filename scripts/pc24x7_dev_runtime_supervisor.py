@@ -27,19 +27,28 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_TUNNEL = ROOT / "scripts" / "pc24x7_public_dev_tunnel.py"
 LOCATOR_PUBLISHER = ROOT / "scripts" / "pc24x7_dev_locator_publisher.py"
 LOCAL_GATEWAY = "http://127.0.0.1:8083"
-CONTAINERS = ("reqsys-live-api-1", "reqsys-live-frontend-1", "reqsys-live-nginx-1")
+EXPECTED_PROJECT = "wt-pc24x7-piloto"
+SERVICES = ("api", "frontend", "nginx")
+# Binding configurado esperado por serviço (container_port -> host_port).
+EXPECTED_BINDINGS = {"api": ("8000/tcp", "8210"), "nginx": ("80/tcp", "8083")}
 
 
 def run(args: list[str], timeout: int = 120) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        args,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-        check=False,
-    )
+    try:
+        return subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        # Sem stdout/stderr crus: chamadores registram código sanitizado.
+        return subprocess.CompletedProcess(args, 124, stdout="", stderr="")
+    except OSError:
+        return subprocess.CompletedProcess(args, 127, stdout="", stderr="")
 
 
 def probe(url: str, timeout: float = 15.0) -> dict[str, Any]:
@@ -53,22 +62,173 @@ def probe(url: str, timeout: float = 15.0) -> dict[str, Any]:
         return {"ok": False, "error": repr(exc)}
 
 
+def _normalize_working_dir(value: str) -> str:
+    return value.strip().replace("\\", "/").rstrip("/").casefold()
+
+
+def _binding_matches(port_bindings: Any, service: str) -> bool:
+    if service == "frontend":
+        # Compose só expõe 5173 (expose), sem publicar porta no host.
+        return port_bindings is None or port_bindings == {}
+    expected = EXPECTED_BINDINGS.get(service)
+    if expected is None:
+        return False
+    container_port, host_port = expected
+    if not isinstance(port_bindings, dict) or set(port_bindings) != {container_port}:
+        return False
+    entries = port_bindings.get(container_port)
+    if not isinstance(entries, list) or not entries:
+        return False
+    return all(
+        isinstance(entry, dict)
+        and str(entry.get("HostPort") or "") == host_port
+        and str(entry.get("HostIp") or "") in {"", "0.0.0.0", "::"}
+        for entry in entries
+    )
+
+
+def _discover_service(service: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Descobre um serviço só por labels Compose; evidência sem ID/nome/caminho."""
+    item: dict[str, Any] = {
+        "service": service,
+        "candidate_count": 0,
+        "running_count": 0,
+        "stopped_count": 0,
+        "running_before": False,
+        "start_attempted": False,
+        "running_after": False,
+        "error_code": None,
+    }
+    listed = run(
+        [
+            "docker", "ps", "-a",
+            "--filter", f"label=com.docker.compose.project={EXPECTED_PROJECT}",
+            "--filter", f"label=com.docker.compose.service={service}",
+            "--format", "{{.ID}}",
+        ],
+        timeout=30,
+    )
+    if listed.returncode != 0:
+        item["error_code"] = "docker_discovery_failed"
+        return item, None
+    ids = [line.strip() for line in listed.stdout.splitlines() if line.strip()]
+    item["candidate_count"] = len(ids)
+    if not ids:
+        item["error_code"] = "service_container_missing"
+        return item, None
+    if len(ids) > 1:
+        item["error_code"] = "service_container_ambiguous"
+        return item, None
+
+    inspected = run(["docker", "inspect", ids[0]], timeout=30)
+    try:
+        payload = json.loads(inspected.stdout) if inspected.returncode == 0 else None
+        container = payload[0] if isinstance(payload, list) and payload else None
+    except json.JSONDecodeError:
+        container = None
+    if not isinstance(container, dict):
+        item["error_code"] = "service_container_inspect_failed"
+        return item, None
+
+    config = container.get("Config")
+    labels = config.get("Labels") if isinstance(config, dict) else None
+    if not isinstance(labels, dict):
+        item["error_code"] = "service_container_inspect_failed"
+        return item, None
+    state = container.get("State")
+    running = bool(state.get("Running")) if isinstance(state, dict) else False
+    item["running_before"] = running
+    item["running_after"] = running
+    item["running_count"] = 1 if running else 0
+    item["stopped_count"] = 0 if running else 1
+    working_dir = str(labels.get("com.docker.compose.project.working_dir") or "")
+    if (
+        labels.get("com.docker.compose.project") != EXPECTED_PROJECT
+        or labels.get("com.docker.compose.service") != service
+        or not working_dir.strip()
+    ):
+        item["error_code"] = "service_identity_not_proven"
+        return item, None
+    host_config = container.get("HostConfig")
+    if not isinstance(host_config, dict):
+        item["error_code"] = "service_container_inspect_failed"
+        return item, None
+    port_bindings = host_config.get("PortBindings")
+    if not _binding_matches(port_bindings, service):
+        item["error_code"] = "service_binding_mismatch"
+        return item, None
+    return item, {"id": ids[0], "working_dir": _normalize_working_dir(working_dir)}
+
+
 def ensure_containers() -> dict[str, Any]:
-    results = []
-    changed = False
-    for name in CONTAINERS:
-        inspect = run(["docker", "inspect", "-f", "{{.State.Running}}", name], timeout=15)
-        running = inspect.returncode == 0 and inspect.stdout.strip().lower() == "true"
-        item = {"name": name, "running_before": running}
-        if not running:
-            started = run(["docker", "start", name], timeout=30)
-            item["start_returncode"] = started.returncode
-            item["start_stderr"] = started.stderr.strip()
-            changed = changed or started.returncode == 0
-        verify = run(["docker", "inspect", "-f", "{{.State.Running}}", name], timeout=15)
-        item["running_after"] = verify.returncode == 0 and verify.stdout.strip().lower() == "true"
+    """Inicia somente o projeto canônico, após provar os três serviços.
+
+    Qualquer ausência, ambiguidade, identidade/binding divergente ou
+    working_dir inconsistente falha fechado sem iniciar nenhum container.
+    """
+    results: list[dict[str, Any]] = []
+    discovered: dict[str, dict[str, Any]] = {}
+    for service in SERVICES:
+        item, candidate = _discover_service(service)
         results.append(item)
-    return {"changed": changed, "containers": results, "ready": all(x["running_after"] for x in results)}
+        if candidate is not None:
+            discovered[service] = candidate
+
+    error_code = next(
+        (item["error_code"] for item in results if item["error_code"]), None
+    )
+    if error_code is None and len(
+        {candidate["working_dir"] for candidate in discovered.values()}
+    ) != 1:
+        error_code = "working_dir_mismatch"
+        for item in results:
+            item["error_code"] = item["error_code"] or error_code
+
+    changed = False
+    if error_code is None:
+        for item in results:
+            if item["running_before"]:
+                continue
+            item["start_attempted"] = True
+            started = run(
+                ["docker", "start", discovered[item["service"]]["id"]], timeout=60
+            )
+            item["start_returncode"] = started.returncode
+            changed = changed or started.returncode == 0
+            if started.returncode != 0:
+                item["error_code"] = "service_start_failed"
+            verify = run(
+                [
+                    "docker", "inspect", "-f", "{{.State.Running}}",
+                    discovered[item["service"]]["id"],
+                ],
+                timeout=15,
+            )
+            item["running_after"] = (
+                verify.returncode == 0
+                and verify.stdout.strip().lower() == "true"
+            )
+            if not item["running_after"] and item["error_code"] is None:
+                item["error_code"] = "service_start_unverified"
+            if item["error_code"] is not None:
+                # Fail-fast: não iniciar os serviços seguintes; o parcial
+                # fica registrado nos itens (start_attempted/running_after).
+                break
+        error_code = next(
+            (item["error_code"] for item in results if item["error_code"]), None
+        )
+
+    return {
+        "changed": changed,
+        "project": EXPECTED_PROJECT,
+        "start_attempted_count": sum(
+            1 for item in results if item["start_attempted"]
+        ),
+        "services": results,
+        "error_code": error_code,
+        "ready": error_code is None
+        and all(item["running_after"] for item in results),
+    }
 
 
 def run_json_script(path: Path, *args: str, timeout: int = 150) -> dict[str, Any]:

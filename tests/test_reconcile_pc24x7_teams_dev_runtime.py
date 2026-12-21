@@ -108,7 +108,7 @@ def test_execute_reconciles_then_recreates_and_verifies(monkeypatch, tmp_path: P
         "_discover_runtime",
         lambda: (
             sequence.append("discover")
-            or (runtime_root, admin_override, public_override, reconcile.EXPECTED_PROJECT)
+            or (runtime_root, admin_override, public_override, reconcile.EXPECTED_PROJECT, {"start_attempted": False})
         ),
     )
     monkeypatch.setattr(
@@ -301,12 +301,15 @@ def test_discovery_recovers_api_only_public_overlay_drift_from_two_siblings(
 
     observed = reconcile._discover_runtime()
 
-    assert observed == (
+    assert observed[:4] == (
         runtime.resolve(),
         admin.resolve(),
         public.resolve(),
         reconcile.EXPECTED_PROJECT,
     )
+    assert observed[4]["candidate_count"] == 1
+    assert observed[4]["running_count"] == 1
+    assert observed[4]["start_attempted"] is False
 
 
 def test_discovery_refuses_api_drift_without_both_sibling_proofs(
@@ -363,7 +366,7 @@ def test_verify_failure_after_recreate_preserves_unverified_state(
     monkeypatch.setattr(
         reconcile,
         "_discover_runtime",
-        lambda: (runtime, admin, public, reconcile.EXPECTED_PROJECT),
+        lambda: (runtime, admin, public, reconcile.EXPECTED_PROJECT, {"start_attempted": False}),
     )
     monkeypatch.setattr(
         reconcile,
@@ -407,3 +410,169 @@ def test_run_never_embeds_subprocess_output(monkeypatch, tmp_path: Path) -> None
         reconcile._run(["tool"], cwd=tmp_path)
     assert "SECRET" not in str(captured.value)
 
+
+
+def _cardinality_case(monkeypatch, running_ids, all_ids):
+    calls = []
+
+    def fake_run(args, **_kwargs):
+        calls.append(args)
+        if args[1] == "ps":
+            ids = all_ids if "-a" in args else running_ids
+            return SimpleNamespace(
+                stdout="".join(f"{item}\n" for item in ids), returncode=0
+            )
+        raise AssertionError(args)
+
+    monkeypatch.setattr(reconcile, "_require_local_docker", lambda _cwd: None)
+    monkeypatch.setattr(reconcile, "_tool", lambda name: name)
+    monkeypatch.setattr(reconcile, "_run", fake_run)
+    return calls
+
+
+def test_discovery_missing_api_container_is_distinct_and_sanitized(monkeypatch) -> None:
+    calls = _cardinality_case(monkeypatch, [], [])
+
+    with pytest.raises(reconcile.ReconcileError, match="public_api_container_missing") as captured:
+        reconcile._discover_runtime()
+
+    assert captured.value.mutation_state == "not_attempted"
+    assert captured.value.evidence["candidate_count"] == 0
+    assert captured.value.evidence["running_count"] == 0
+    assert captured.value.evidence["stopped_count"] == 0
+    assert not any("start" in args for args in calls)
+
+
+def test_discovery_ambiguous_api_containers_fail_closed_without_start(monkeypatch) -> None:
+    calls = _cardinality_case(monkeypatch, ["api-a"], ["api-a", "api-b"])
+
+    with pytest.raises(reconcile.ReconcileError, match="public_api_container_ambiguous") as captured:
+        reconcile._discover_runtime()
+
+    assert captured.value.mutation_state == "not_attempted"
+    assert captured.value.evidence["candidate_count"] == 2
+    assert captured.value.evidence["running_count"] == 1
+    assert captured.value.evidence["stopped_count"] == 1
+    assert "api-a" not in json.dumps(captured.value.evidence)
+    assert not any("start" in args for args in calls)
+
+
+def _stopped_case(monkeypatch, tmp_path: Path, *, host_port: str = "8210", project: str | None = None, start_mode: str = "ok"):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    admin = tmp_path / reconcile.ADMIN_OVERRIDE_NAME
+    admin.write_text("services: {}\n", encoding="utf-8")
+    public = runtime / reconcile.PUBLIC_OVERRIDE_NAME
+    public.write_text("services: {}\n", encoding="utf-8")
+    base = runtime / "docker-compose.yml"
+    base.write_text("services: {}\n", encoding="utf-8")
+    labels = {
+        "com.docker.compose.project": project or reconcile.EXPECTED_PROJECT,
+        "com.docker.compose.service": "api",
+        "com.docker.compose.project.working_dir": str(runtime),
+        "com.docker.compose.project.config_files": f"{base},{admin},{public}",
+    }
+    state = {"started": False}
+    calls = []
+
+    def fake_run(args, **_kwargs):
+        calls.append(args)
+        if args[1] == "ps":
+            if "-a" in args:
+                return SimpleNamespace(stdout="api-id\n", returncode=0)
+            running = state["started"] and start_mode != "readback_empty"
+            return SimpleNamespace(
+                stdout="api-id\n" if running else "", returncode=0
+            )
+        if args[1] == "start":
+            if start_mode == "timeout":
+                raise reconcile.ReconcileError("command_timeout")
+            if start_mode == "spawn":
+                raise reconcile.ReconcileError("command_spawn_failed")
+            state["started"] = True
+            return SimpleNamespace(
+                stdout="api-id\n",
+                returncode=1 if start_mode == "fail" else 0,
+            )
+        if args[1] == "port":
+            if start_mode == "readback_fail":
+                raise reconcile.ReconcileError("command_failed")
+            binding = "9999" if start_mode == "binding_mismatch" else "8210"
+            return SimpleNamespace(
+                stdout=f"8000/tcp -> 0.0.0.0:{binding}\n", returncode=0
+            )
+        raise AssertionError(args)
+
+    def fake_inspect(container_id, template, _cwd):
+        if "HostConfig.PortBindings" in template:
+            return json.dumps({"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": host_port}]})
+        return labels[template.split('"')[1]]
+
+    monkeypatch.setattr(reconcile, "_require_local_docker", lambda _cwd: None)
+    monkeypatch.setattr(reconcile, "_tool", lambda name: name)
+    monkeypatch.setattr(reconcile, "_run", fake_run)
+    monkeypatch.setattr(reconcile, "_inspect_value", fake_inspect)
+    monkeypatch.setattr(
+        reconcile, "_validate_public_override",
+        lambda _root, candidate, *_args: candidate.resolve(),
+    )
+    return runtime, admin, public, calls
+
+
+def test_discovery_recovers_single_stopped_api_after_identity_proof(monkeypatch, tmp_path: Path) -> None:
+    runtime, admin, public, calls = _stopped_case(monkeypatch, tmp_path)
+
+    observed = reconcile._discover_runtime()
+
+    assert observed[:4] == (
+        runtime.resolve(), admin.resolve(), public.resolve(), reconcile.EXPECTED_PROJECT,
+    )
+    assert observed[4]["stopped_count"] == 1
+    assert observed[4]["start_attempted"] is True
+    assert observed[4]["recovered_stopped_container"] is True
+    assert ["docker", "start", "api-id"] in calls
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"host_port": "9999"}, {"project": "outro-projeto"}],
+)
+def test_discovery_stopped_api_with_unproven_identity_never_starts(
+    monkeypatch, tmp_path: Path, kwargs
+) -> None:
+    _runtime, _admin, _public, calls = _stopped_case(monkeypatch, tmp_path, **kwargs)
+
+    with pytest.raises(
+        reconcile.ReconcileError, match="stopped_api_container_identity_not_proven"
+    ) as captured:
+        reconcile._discover_runtime()
+
+    assert captured.value.mutation_state == "not_attempted"
+    assert captured.value.evidence["start_attempted"] is False
+    assert not any(args[1] == "start" for args in calls)
+
+
+@pytest.mark.parametrize(
+    "start_mode,error_code",
+    [
+        ("timeout", "public_api_container_start_failed"),
+        ("spawn", "public_api_container_start_failed"),
+        ("fail", "public_api_container_start_failed"),
+        ("readback_fail", "public_api_container_start_unverified"),
+        ("readback_empty", "public_api_container_start_unverified"),
+        ("binding_mismatch", "public_api_container_start_unverified"),
+    ],
+)
+def test_discovery_start_and_readback_failures_preserve_mutation_and_evidence(
+    monkeypatch, tmp_path: Path, start_mode, error_code
+) -> None:
+    _stopped_case(monkeypatch, tmp_path, start_mode=start_mode)
+
+    with pytest.raises(reconcile.ReconcileError, match=error_code) as captured:
+        reconcile._discover_runtime()
+
+    assert captured.value.mutation_state == "attempted_unverified"
+    assert captured.value.mutation_performed is True
+    assert captured.value.evidence["start_attempted"] is True
+    assert captured.value.evidence["candidate_count"] == 1
+    assert "api-id" not in json.dumps(captured.value.evidence)

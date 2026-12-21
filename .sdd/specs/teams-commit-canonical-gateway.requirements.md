@@ -22,6 +22,7 @@ Manter o Teams Messaging Gateway PC24x7 como rota primária da notificação aut
 14. Um monitor GitHub-hosted deve validar o locator a cada 10 minutos, exigir pelo menos 300 segundos de TTL restante e falhar fechado quando o contrato não estiver fresco.
 15. O monitor deve alertar pelo webhook governado somente na primeira transição para falha e na recuperação subsequente, sem repetir alertas enquanto a falha persistir.
 16. Cada execução do monitor deve publicar evidência sanitizada, sem segredo e sem tocar produção.
+17. O job `notify-teams` deve persistir evidência sanitizada (`delivery-evidence.json`, artifact por run) vinculando `run_id`, SHA, ambiente `dev`, rota e `message_id`, sem destino, URL, token ou corpo. `delivery_state=provider_accepted` somente com sucesso + HTTP 2xx + `message_id` presente; sem isso, `delivery_state=unverified` e a entrega não deve ser declarada (sem recibo independente), sem alterar a semântica de sucesso do envio.
 
 ## Critérios de aceite
 

@@ -6,7 +6,7 @@ Eliminar ações humanas repetitivas da operação pública do ReqSys DEV no PC2
 
 ## Requisitos funcionais
 
-1. Recuperar containers DEV conhecidos quando estiverem parados.
+1. Recuperar containers DEV quando estiverem parados, descobertos somente pelos labels Compose do projeto canônico `wt-pc24x7-piloto` e serviços `api`/`frontend`/`nginx` — nunca por nome hardcoded nem outro projeto (ex.: `reqsys-live`). Exatamente um candidato por serviço, `working_dir` consistente e binding configurado api `8000->8210` / nginx `80->8083` e frontend sem porta publicada (`PortBindings` vazio/null; compose só `expose` 5173); timeout/spawn/inspect malformado viram código sanitizado e falha de start é fail-fast sem iniciar os serviços seguintes, com parcial registrado; ausência, ambiguidade ou identidade não provada falha fechado sem iniciar nenhum container, com evidência sanitizada (contagens/códigos, sem IDs/nomes/caminhos).
 2. Validar `/task-console` e `/api/health` antes e depois da reconciliação.
 3. Reconciliar automaticamente os dois Cloudflare Quick Tunnels.
 4. Detectar a capability do Tailscale Funnel sem abrir navegador repetidamente.

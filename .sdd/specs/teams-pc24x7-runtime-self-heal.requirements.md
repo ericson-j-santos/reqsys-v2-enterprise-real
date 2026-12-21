@@ -23,3 +23,5 @@ O bootstrap S2S da Central IA/Teams DEV exige que o runtime público PC24x7 exec
 15. O job de confirmação final consome exclusivamente o output sanitizado do job de bootstrap.
 16. O workflow self-hosted precisa permanecer explicitamente allowlisted em `.github/self-hosted-runner-policy.json`, coberto pelo ADR-046 e pelo teste de governança do repositório.
 17. O job de bootstrap cria seu diretório de artifacts no checkout limpo antes de resolver e gravar o locator assinado.
+
+18. A descoberta da API distingue ausente (`public_api_container_missing`) de ambíguo (`public_api_container_ambiguous`), com contagens running/stopped sanitizadas no evidence (sem IDs/caminhos). Exatamente um candidato parado só é iniciado após provar identidade por labels project/service/`working_dir`/`config_files`, overrides admin/public ou siblings e binding configurado `8000->8210` via `HostConfig.PortBindings`, com releitura de running e binding real após o start. Identidade não provada ou ambiguidade falha fechado sem mutação; start tentado é refletido em `mutation_state`/`start_attempted`.

@@ -52,7 +52,39 @@ export function allowedRuntimeUrl(value) {
   }
 }
 
-export function verifyEnvelope(
+export class LocatorResolutionError extends Error {
+  constructor(code, diagnostic) {
+    super(code);
+    this.name = "LocatorResolutionError";
+    this.code = code;
+    // Diagnóstico sanitizado: contagens/categoria/status, sem URL/payload/tópico.
+    this.diagnostic = diagnostic;
+  }
+}
+
+function diagnosticFor(reason, counts = {}, httpStatus = null) {
+  return {
+    schema_version: "1.0.0",
+    contract: "reqsys-pc24x7-dev-signed-locator-diagnostic",
+    status: "blocked",
+    environment: "dev",
+    error_code: "no_valid_fresh_signed_locator",
+    reason,
+    message_count: counts.message_count ?? 0,
+    expired_count: counts.expired_count ?? 0,
+    invalid_signature_count: counts.invalid_signature_count ?? 0,
+    invalid_contract_count: counts.invalid_contract_count ?? 0,
+    http_status: httpStatus,
+    production_touched: false,
+    secrets_read: false,
+  };
+}
+
+/**
+ * Classifica um envelope sem expor payload/URL:
+ * valid | expired | invalid_signature | invalid_contract.
+ */
+export function classifyEnvelope(
   rawMessage,
   { publicKeyB64 = PUBLIC_KEY_B64, nowEpoch = Math.floor(Date.now() / 1000) } = {},
 ) {
@@ -60,14 +92,14 @@ export function verifyEnvelope(
   try {
     envelope = JSON.parse(rawMessage);
   } catch {
-    return null;
+    return { status: "invalid_contract" };
   }
   if (
     envelope?.v !== 1 ||
     typeof envelope.payload_b64 !== "string" ||
     typeof envelope.signature_b64 !== "string"
   ) {
-    return null;
+    return { status: "invalid_contract" };
   }
 
   let verified = false;
@@ -79,24 +111,24 @@ export function verifyEnvelope(
       b64(envelope.signature_b64),
     );
   } catch {
-    return null;
+    return { status: "invalid_signature" };
   }
-  if (!verified) return null;
+  if (!verified) return { status: "invalid_signature" };
 
   let payload;
   try {
     payload = JSON.parse(b64(envelope.payload_b64).toString("utf8"));
   } catch {
-    return null;
+    return { status: "invalid_contract" };
   }
 
-  if (
+  const contractInvalid =
     payload?.environment !== "dev" ||
     !Number.isInteger(payload.issued_at) ||
     !Number.isInteger(payload.expires_at) ||
-    payload.expires_at <= nowEpoch ||
     payload.issued_at > nowEpoch + 60 ||
     payload.expires_at - payload.issued_at > 900 ||
+    payload.expires_at <= payload.issued_at ||
     !Array.isArray(payload.urls) ||
     payload.urls.length === 0 ||
     !payload.urls.includes(payload.selected_url) ||
@@ -108,31 +140,40 @@ export function verifyEnvelope(
       (endpoint) => payload.runtime_contract.required_endpoints.includes(endpoint),
     ) ||
     !allowedRuntimeUrl(payload.selected_url) ||
-    !payload.urls.every(allowedRuntimeUrl)
-  ) {
-    return null;
-  }
+    !payload.urls.every(allowedRuntimeUrl);
+  if (contractInvalid) return { status: "invalid_contract" };
+  if (payload.expires_at <= nowEpoch) return { status: "expired" };
 
   return {
-    environment: "dev",
-    issued_at: payload.issued_at,
-    expires_at: payload.expires_at,
-    selected_url: payload.selected_url.replace(/\/$/, ""),
-    urls: [...new Set(payload.urls.map((item) => item.replace(/\/$/, "")))],
-    runtime_contract: {
-      version: payload.runtime_contract.version,
-      required_endpoints: [...payload.runtime_contract.required_endpoints],
-      static_frontend_required: true,
-      vite_hmr_forbidden: true,
+    status: "valid",
+    payload: {
+      environment: "dev",
+      issued_at: payload.issued_at,
+      expires_at: payload.expires_at,
+      selected_url: payload.selected_url.replace(/\/$/, ""),
+      urls: [...new Set(payload.urls.map((item) => item.replace(/\/$/, "")))],
+      runtime_contract: {
+        version: payload.runtime_contract.version,
+        required_endpoints: [...payload.runtime_contract.required_endpoints],
+        static_frontend_required: true,
+        vite_hmr_forbidden: true,
+      },
     },
   };
 }
 
-export function resolveRows(text, options = {}) {
+export function verifyEnvelope(rawMessage, options = {}) {
+  const classified = classifyEnvelope(rawMessage, options);
+  return classified.status === "valid" ? classified.payload : null;
+}
+
+export function resolveRowsDetailed(text, options = {}) {
   const messages = [];
   for (const line of text.split(/\r?\n/).filter(Boolean)) {
     try {
       const item = JSON.parse(line);
+      // Mensagens com título divergente são ignoradas por contrato; se só
+      // houver essas, o diagnóstico é no_messages (não invalid_contract).
       if (item?.event === "message" && item?.title === TITLE && typeof item.message === "string") {
         messages.push(item);
       }
@@ -141,22 +182,69 @@ export function resolveRows(text, options = {}) {
     }
   }
 
-  for (const item of messages.reverse()) {
-    const payload = verifyEnvelope(item.message, options);
-    if (payload) return payload;
+  // Contagens sobre todas as mensagens da janela, em sucesso ou falha.
+  const counts = {
+    message_count: messages.length,
+    expired_count: 0,
+    invalid_signature_count: 0,
+    invalid_contract_count: 0,
+  };
+  let newestStatus = null;
+  let validPayload = null;
+  for (const item of [...messages].reverse()) {
+    const classified = classifyEnvelope(item.message, options);
+    if (newestStatus === null) newestStatus = classified.status;
+    if (classified.status === "valid") {
+      if (validPayload === null) validPayload = classified.payload;
+    } else if (classified.status === "expired") counts.expired_count += 1;
+    else if (classified.status === "invalid_signature") counts.invalid_signature_count += 1;
+    else counts.invalid_contract_count += 1;
   }
-  throw new Error("no_valid_fresh_signed_locator");
+  if (validPayload !== null) return { payload: validPayload, counts };
+  const reason =
+    messages.length === 0
+      ? "no_messages"
+      : newestStatus === "expired"
+        ? "locator_expired"
+        : newestStatus;
+  // Código principal preservado para consumidores existentes.
+  throw new LocatorResolutionError(
+    "no_valid_fresh_signed_locator",
+    diagnosticFor(reason, counts),
+  );
+}
+
+export function resolveRows(text, options = {}) {
+  return resolveRowsDetailed(text, options).payload;
+}
+
+export async function resolveRemoteDetailed(options = {}) {
+  let response;
+  let text;
+  try {
+    response = await fetch(options.endpoint || ENDPOINT, {
+      cache: "no-store",
+      headers: { Accept: "application/x-ndjson,text/plain" },
+    });
+    if (response.ok) text = await response.text();
+  } catch {
+    throw new LocatorResolutionError(
+      "no_valid_fresh_signed_locator",
+      diagnosticFor("transport_error"),
+    );
+  }
+  if (!response.ok) {
+    throw new LocatorResolutionError(
+      "no_valid_fresh_signed_locator",
+      diagnosticFor("http_error", {}, response.status),
+    );
+  }
+  const { payload, counts } = resolveRowsDetailed(text, options);
+  return { payload, counts, httpStatus: response.status };
 }
 
 export async function resolveRemote(options = {}) {
-  const response = await fetch(options.endpoint || ENDPOINT, {
-    cache: "no-store",
-    headers: { Accept: "application/x-ndjson,text/plain" },
-  });
-  if (!response.ok) {
-    throw new Error(`locator_http_${response.status}`);
-  }
-  return resolveRows(await response.text(), options);
+  return (await resolveRemoteDetailed(options)).payload;
 }
 
 function envelopeForTest(payload, privateKey) {
@@ -224,15 +312,60 @@ function selfTest() {
     throw new Error("self_test_invalid_signature_accepted");
   }
 
+  const row = (message) =>
+    JSON.stringify({ event: "message", title: TITLE, message });
+  const diagnosticReason = (text) => {
+    try {
+      resolveRows(text, { publicKeyB64, nowEpoch: now });
+    } catch (error) {
+      if (error.message !== "no_valid_fresh_signed_locator") throw error;
+      return error.diagnostic;
+    }
+    throw new Error("self_test_diagnostic_missing");
+  };
+  const otherTitle = JSON.stringify({
+    event: "message",
+    title: "outro-titulo",
+    message: envelopeForTest(validPayload, privateKey),
+  });
+  if (diagnosticReason(otherTitle).reason !== "no_messages") {
+    throw new Error("self_test_divergent_title_diagnostic_failed");
+  }
+  if (diagnosticReason("").reason !== "no_messages") {
+    throw new Error("self_test_no_messages_diagnostic_failed");
+  }
+  const expiredDiagnostic = diagnosticReason(
+    row(envelopeForTest(expired, privateKey)),
+  );
+  if (
+    expiredDiagnostic.reason !== "locator_expired" ||
+    expiredDiagnostic.expired_count !== 1 ||
+    JSON.stringify(expiredDiagnostic).includes("trycloudflare")
+  ) {
+    throw new Error("self_test_expired_diagnostic_failed");
+  }
+  if (
+    diagnosticReason(row(JSON.stringify(tampered))).reason !== "invalid_signature"
+  ) {
+    throw new Error("self_test_invalid_signature_diagnostic_failed");
+  }
+  if (
+    diagnosticReason(row(envelopeForTest(legacyContract, privateKey))).reason !==
+    "invalid_contract"
+  ) {
+    throw new Error("self_test_invalid_contract_diagnostic_failed");
+  }
+
   process.stdout.write(JSON.stringify({ self_test: true }) + "\n");
 }
 
 function args(argv) {
-  const parsed = { output: "" };
+  const parsed = { output: "", diagnosticOutput: "" };
   for (let index = 0; index < argv.length; index += 1) {
     const item = argv[index];
     if (item === "--self-test") parsed.selfTest = true;
     else if (item === "--output") parsed.output = argv[++index] || "";
+    else if (item === "--diagnostic-output") parsed.diagnosticOutput = argv[++index] || "";
     else throw new Error(`unknown_argument:${item}`);
   }
   return parsed;
@@ -244,7 +377,49 @@ async function main() {
     selfTest();
     return;
   }
-  const result = await resolveRemote();
+  let result;
+  let detailed;
+  try {
+    detailed = await resolveRemoteDetailed();
+    result = detailed.payload;
+  } catch (error) {
+    if (input.diagnosticOutput) {
+      const diagnostic =
+        error?.diagnostic ||
+        diagnosticFor("invalid_contract");
+      writeFileSync(
+        input.diagnosticOutput,
+        JSON.stringify(diagnostic, null, 2) + "\n",
+        "utf8",
+      );
+    }
+    throw error;
+  }
+  if (input.diagnosticOutput) {
+    writeFileSync(
+      input.diagnosticOutput,
+      JSON.stringify(
+        {
+          schema_version: "1.0.0",
+          contract: "reqsys-pc24x7-dev-signed-locator-diagnostic",
+          status: "resolved",
+          environment: "dev",
+          error_code: null,
+          reason: "valid_fresh_signed_locator",
+          message_count: detailed.counts.message_count,
+          expired_count: detailed.counts.expired_count,
+          invalid_signature_count: detailed.counts.invalid_signature_count,
+          invalid_contract_count: detailed.counts.invalid_contract_count,
+          http_status: detailed.httpStatus,
+          production_touched: false,
+          secrets_read: false,
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+  }
   const evidence = {
     schema_version: "1.0.0",
     contract: "reqsys-pc24x7-dev-signed-locator-resolution",
