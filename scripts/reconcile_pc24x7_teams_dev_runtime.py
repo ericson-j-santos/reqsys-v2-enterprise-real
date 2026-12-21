@@ -42,9 +42,19 @@ TEAMS_OVERRIDE_REL = Path("config/pc24x7-teams-bot-runtime.override.yml")
 # (scripts/validate_reqsys_dev_runner.py) e do runbook de diagnóstico:
 # somente pipes locais do Docker Engine/Docker Desktop, nunca endpoint remoto.
 LOCAL_DOCKER_ENDPOINTS = {
-    "npipe:////./pipe/docker_engine",
-    "npipe:////./pipe/dockerdesktoplinuxengine",
-    "npipe:////./pipe/dockerdesktopwindowsengine",
+    "npipe:////./pipe/docker_engine": "local_docker_engine",
+    "npipe:////./pipe/dockerdesktoplinuxengine": "local_docker_desktop_linux",
+    "npipe:////./pipe/dockerdesktopwindowsengine": "local_docker_desktop_windows",
+}
+# Únicas classes de evidência aceitas do processo filho de recreate.
+RECREATE_EVIDENCE_CLASSES = {
+    "local_docker_engine",
+    "local_docker_desktop_linux",
+    "local_docker_desktop_windows",
+    "remote_tcp",
+    "remote_ssh",
+    "local_npipe_not_allowlisted",
+    "other_endpoint_scheme",
 }
 
 
@@ -61,6 +71,33 @@ class ReconcileError(RuntimeError):
         self.mutation_performed = mutation_state != "not_attempted"
         # Somente contagens/flags sanitizadas; nunca IDs, caminhos ou stderr.
         self.evidence = dict(evidence or {})
+
+
+
+def _docker_endpoint_class(endpoint: str) -> str:
+    """Classifica sem expor o endpoint observado na evidência."""
+    if endpoint in LOCAL_DOCKER_ENDPOINTS:
+        return LOCAL_DOCKER_ENDPOINTS[endpoint]
+    if endpoint.startswith("tcp://"):
+        return "remote_tcp"
+    if endpoint.startswith("ssh://"):
+        return "remote_ssh"
+    if endpoint.startswith("npipe://"):
+        return "local_npipe_not_allowlisted"
+    return "other_endpoint_scheme"
+
+
+def _sanitized_recreate_evidence(payload: dict[str, Any]) -> dict[str, Any]:
+    raw = payload.get("evidence")
+    if not isinstance(raw, dict):
+        return {}
+    evidence: dict[str, Any] = {}
+    if raw.get("docker_context_validation") == "recreate_validate_local_docker":
+        evidence["docker_context_validation"] = "recreate_validate_local_docker"
+    endpoint_class = raw.get("docker_endpoint_class")
+    if isinstance(endpoint_class, str) and endpoint_class in RECREATE_EVIDENCE_CLASSES:
+        evidence["docker_endpoint_class"] = endpoint_class
+    return evidence
 
 
 def _tool(name: str) -> str:
@@ -209,7 +246,13 @@ def _require_local_docker(cwd: Path) -> None:
     except json.JSONDecodeError as exc:
         raise ReconcileError("docker_context_invalid") from exc
     if endpoint not in LOCAL_DOCKER_ENDPOINTS:
-        raise ReconcileError("docker_remote_context_blocked")
+        raise ReconcileError(
+            "docker_remote_context_blocked",
+            evidence={
+                "docker_context_validation": "reconcile_require_local_docker",
+                "docker_endpoint_class": _docker_endpoint_class(endpoint),
+            },
+        )
 
 
 def _same_path(left: Path, right: Path) -> bool:
@@ -648,7 +691,11 @@ def _recreate_api(
             code = str(payload.get("error_code") or "recreate_failed")
             if not re.fullmatch(r"[a-z0-9_]+", code):
                 code = "recreate_failed"
-            raise ReconcileError(code, mutation_state=child_state)
+            raise ReconcileError(
+                code,
+                mutation_state=child_state,
+                evidence=_sanitized_recreate_evidence(payload),
+            )
         if child_state != "verified":
             raise ReconcileError(
                 "recreate_not_verified", mutation_state=child_state
@@ -658,7 +705,9 @@ def _recreate_api(
         state = exc.mutation_state
         if mutation_state != "not_attempted" and state == "not_attempted":
             state = mutation_state
-        raise ReconcileError(str(exc), mutation_state=state) from None
+        raise ReconcileError(
+            str(exc), mutation_state=state, evidence=exc.evidence
+        ) from None
     finally:
         child_env["TEAMS_BOT_SECRET"] = ""
         bot_secret = ""
@@ -757,14 +806,14 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             ) from None
     except ReconcileError as exc:
         # Um start de recuperação já tentado nunca volta a "not_attempted".
+        merged_evidence = {**discovery, **exc.evidence}
         if discovery.get("start_attempted") and exc.mutation_state == "not_attempted":
             raise ReconcileError(
                 str(exc),
                 mutation_state="attempted_unverified",
-                evidence=exc.evidence or discovery,
+                evidence=merged_evidence,
             ) from None
-        if not exc.evidence:
-            exc.evidence = discovery
+        exc.evidence = merged_evidence
         raise
 
     evidence = {
