@@ -5,7 +5,7 @@
   "status": "implementation",
   "project": "ReqSys v2 Enterprise",
   "created_at": "2026-10-23",
-  "updated_at": "2026-10-23",
+  "updated_at": "2026-12-22",
   "approvals": {
     "requirements": true,
     "design": true,
@@ -19,26 +19,32 @@
     "Evidência ausente/inválida falha antes de locator e não vira mensagem falsa de triagem concluída.",
     "Renderização de commit e mensagem manual, rota canônica e fallback legítimo permanecem preservados.",
     "Contrato de teste executa o Python real da preparação com fixtures e verifica zero acesso externo para skipped e zero payload de entrega para no-op.",
-    "Nenhum teste lê credencial real, consulta runtime, envia Teams, usa Docker ou altera permissões."
+    "Nenhum teste lê credencial real, consulta runtime, envia Teams, usa Docker ou altera permissões.",
+    "HTTP/URLError/timeout capturável persiste relatório sanitizado transport_failed com produtor identificado, efeitos desconhecidos (reruns_executed null) e saída não zero.",
+    "Recibo novo é relido e vinculado ao run produtor; falha de transporte, incompatibilidade ou status inválido bloqueiam admissão antes de locator, credenciais e envio.",
+    "Regressão do GET da issue após trabalho parcial, POST parcial, falha de conexão, sucesso e identidade divergente usa somente simulações; não repete mutação nem infere entrega."
   ],
   "sdd_gate": {
     "tests": [
       "tests/test_teams_notification_admission.py",
       "tests/test_teams_commit_notification_fallback_contract.py",
-      "tests/test_pc24x7_locator_watch_contract.py"
+      "tests/test_pc24x7_locator_watch_contract.py",
+      "tests/test_pr_ci_remediation.py"
     ],
     "pre_pr_tests": [
       "tests/test_teams_notification_admission.py",
       "tests/test_teams_commit_notification_fallback_contract.py",
-      "tests/test_pc24x7_locator_watch_contract.py"
+      "tests/test_pc24x7_locator_watch_contract.py",
+      "tests/test_pr_ci_remediation.py"
     ],
-    "evidence_contract": "Testes nativos de admissão, estrutura do workflow e preparação real com dados sintéticos. Não constituem envio Teams, leitura de mensagem no destino ou E2E físico."
+    "evidence_contract": "Testes nativos de admissão, estrutura do workflow e preparação real com dados sintéticos. Não constituem envio Teams, leitura de mensagem no destino ou E2E físico. Relatório terminal produtor/consumidor e casos de erro de transporte com dados sintéticos, sem afirmar efeito remoto."
   },
   "traceability": {
     "requirements": ".sdd/specs/teams-noop-notification-admission.requirements.md",
     "implementation": [
       "scripts/teams_notification_admission.py",
-      ".github/workflows/teams-commit-notification.yml"
+      ".github/workflows/teams-commit-notification.yml",
+      "scripts/ci/pr_ci_remediation.py"
     ],
     "regression_tests": "tests/test_teams_notification_admission.py",
     "observed_bad_run": "39956696535",
@@ -47,7 +53,18 @@
     "prior_teams_only_gate_run": "39960114802",
     "agent_increment_gate_reference": "OPS-GAP-TEAMS-NATIVE-CI-BOOTSTRAP",
     "agent_increment_gate_artifact": "12505321847",
-    "agent_increment_gate_artifact_digest": "bda7319a84af293b6ed6d3e6e93edb5c855ae4498506fba5b61a3164e4cdfb39"
+    "agent_increment_gate_artifact_digest": "bda7319a84af293b6ed6d3e6e93edb5c855ae4498506fba5b61a3164e4cdfb39",
+    "continuity_3063": {
+      "issue": 3063,
+      "producer_bad_run": "51093538526",
+      "consumer_bad_run": "51093621146",
+      "historical_link": "unverified",
+      "regression_tests": [
+        "tests/test_pr_ci_remediation.py",
+        "tests/test_teams_notification_admission.py"
+      ],
+      "authorization_scope": "integração revisável solicitada pelo titular; sem merge/deploy/envio"
+    }
   },
   "risk": {
     "production": false,

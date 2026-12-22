@@ -492,6 +492,9 @@ jobs:
               source_url = str(source.get("html_url") or run_url)
               source_conclusion = str(source.get("conclusion") or "unknown")
           
+              # Registra apenas identificadores numéricos; sem URL, segredo ou payload.
+              print(json.dumps({"consumer_run_id": int(os.environ["RUN_ID"]),
+                                "source_run_id": source_run_id}, sort_keys=True), flush=True)
               notify, reason, admitted_payload = classify_workflow_run(source, artifact_json)
               if not notify:
                   with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
