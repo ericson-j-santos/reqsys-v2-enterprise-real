@@ -80,5 +80,6 @@ nenhuma dessas frentes; ele só prova o fluxo do locator em executor cloud.
    ecoar o valor rejeitado.
 4. Probe com fetch simulado: 200 nos quatro endpoints + `build_sha` igual
    passa; divergência de SHA ou status não-200 bloqueia.
-5. Testes em `tests/test_cloud_signed_locator_proof.py` verdes no CI do PR
-   draft. CI verde é prova do fluxo cloud, não aceite físico nem merge.
+5. Testes em `backend/tests/test_cloud_signed_locator_proof.py` verdes no CI do PR
+   draft (lane Backend Tests hospedada; em `tests/` na raiz nenhuma lane
+   do PR executava o arquivo). CI verde é prova do fluxo cloud, não aceite físico nem merge.
