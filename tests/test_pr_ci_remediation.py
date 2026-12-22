@@ -200,7 +200,9 @@ class TransportReceiptTests(unittest.TestCase):
         return result, stdout.getvalue()
 
     def test_http_503_writes_sanitized_terminal_receipt_without_retry(self):
-        import io, json, tempfile
+        import io
+        import json
+        import tempfile
         from urllib.error import HTTPError
         from unittest.mock import Mock
 
@@ -225,7 +227,8 @@ class TransportReceiptTests(unittest.TestCase):
                 self.assertNotIn("private", text)
 
     def test_post_failure_after_partial_execution_never_claims_no_work(self):
-        import json, tempfile
+        import json
+        import tempfile
         from unittest.mock import Mock
         pr = module.PullRequest(1, "PR", "", "a" * 40, "test")
         runs = [make_run(conclusion="timed_out"),
@@ -247,7 +250,8 @@ class TransportReceiptTests(unittest.TestCase):
             self.assertFalse(report["effects_verified"])
 
     def test_success_writes_bound_complete_receipt(self):
-        import json, tempfile
+        import json
+        import tempfile
         with tempfile.TemporaryDirectory() as td:
             out = Path(td)
             result, _ = self.run_main(out, [
@@ -260,7 +264,8 @@ class TransportReceiptTests(unittest.TestCase):
             self.assertEqual(0, report["reruns_executed"])
 
     def test_connection_failure_has_no_raw_reason(self):
-        import tempfile, json
+        import tempfile
+        import json
         from urllib.error import URLError
         with tempfile.TemporaryDirectory() as td:
             out = Path(td)
@@ -274,7 +279,9 @@ class TransportReceiptTests(unittest.TestCase):
             self.assertNotIn("private transport reason", stdout)
 
     def test_issue_get_503_after_confirmed_rerun_is_fail_closed_end_to_end(self):
-        import io, json, tempfile
+        import io
+        import json
+        import tempfile
         from urllib.error import HTTPError
         from unittest.mock import Mock
         from scripts.teams_notification_admission import AdmissionError, classify_workflow_run

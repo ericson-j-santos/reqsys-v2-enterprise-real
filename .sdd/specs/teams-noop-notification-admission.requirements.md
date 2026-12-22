@@ -27,3 +27,17 @@ Nenhum teste deve enviar mensagem, ler secret, acessar host, iniciar Docker ou c
 ## Fora de escopo e rollback
 
 Este componente não implementa a migração PostgreSQL/CI, descrita em especificação complementar do mesmo incremento atômico. Recuperação de host, novas credenciais, publicação de produto, alteração de observabilidade e desligamento permanente de notificações permanecem fora do escopo. Reverter somente estes arquivos e restaurar qualquer estado operacional de manutenção separadamente registrado; não reenviar eventos antigos sem classificação e deduplicação.
+
+## Incremento de continuidade #3063 — 22/12/2026
+
+A falha de transporte HTTP 503 no produtor PR CI Remediation (run 51093538526) deixou o relatório ausente. O consumidor 51093621146 rejeitou evidência inválida/ausente; o vínculo histórico exato permanece hipótese. Este incremento, autorizado para integração revisável pelo titular, reutiliza a admissão existente; não altera a decisão de bootstrap histórica nem autoriza operação física, publicação do produto, merge ou envio.
+
+### Critérios de aceite adicionais
+
+10. HTTP/URLError/timeout capturável produz relatório terminal sanitizado com identidade numérica do run produtor, status transport_failed, código de erro, método, status HTTP e efeitos não verificados; contagem de reruns desconhecida é null. Processo sai com erro 2, sem repetir requisições ou supor operação concluída.
+11. O relatório é persistido atomicamente e relido; falha de armazenamento continua falha. No consumidor, identidade divergente ou status novo inválido rejeita antes de locator, segredos e envio. Falha de transporte produz source_execution_failed, nunca no_material_remediation nem evento material.
+12. Relatório v1 legado sem os novos campos preserva o contrato anterior; relatório novo concluído e vinculado mantém os caminhos no-op/material. Log registra somente IDs numéricos de origem/consumidor, sem expor payload/segredo.
+13. Testes reproduzem HTTP 503 na leitura GET da issue após efeito parcial simulado, falha POST parcial, erro de conexão, sucesso e identidade divergente. Executar testes do produtor e consumidor no Pre-PR e preservar todos os testes do contrato Teams.
+14. Correção de origem não certifica a entrega. Locator DEV vigente, recepção real por identidade independente e replay sem duplicidade permanecem critérios operacionais separados. Falha abrupta do processo ou upload ainda pode impedir evidência, sem desbloqueio artificial.
+
+Risco residual: a falha de transporte pode ter ocorrido após efeitos externos; o recibo não autoriza repetir a mutação. Reverter apenas a alteração de origem/admissão após avaliação de compatibilidade, sem desligar controles.
