@@ -173,3 +173,135 @@ class TeamsEventNotificationContractTests(unittest.TestCase):
         self.assertIn("ollama-ci-triage-", raw)
         self.assertIn("correção automática acionada", raw)
         self.assertIn("governed CI-driven merge PR #", raw)
+
+
+class TransportReceiptTests(unittest.TestCase):
+    def run_main(self, output, patches, execute=False, skip_labels=True):
+        import contextlib
+        import io
+        import os
+        from unittest.mock import patch
+        args = ["pr_ci_remediation.py", "--repo", "example/repo",
+                "--output-dir", str(output)]
+        if execute:
+            args += ["--execute"]
+            if skip_labels:
+                args += ["--skip-labels"]
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(sys, "argv", args))
+            stack.enter_context(patch.dict(os.environ, {
+                "GITHUB_TOKEN": "mock-token-not-real",
+                "GITHUB_RUN_ID": "300",
+            }))
+            stdout = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            for name, kwargs in patches:
+                stack.enter_context(patch.object(module, name, **kwargs))
+            result = module.main()
+        return result, stdout.getvalue()
+
+    def test_http_503_writes_sanitized_terminal_receipt_without_retry(self):
+        import io, json, tempfile
+        from urllib.error import HTTPError
+        from unittest.mock import Mock
+
+        failure = HTTPError("https://example.invalid/private", 503, "unavailable",
+                            {}, io.BytesIO(b"secret-response-must-not-leak"))
+        request = Mock(side_effect=failure)
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            result, stdout = self.run_main(out, [("urlopen", {"new": request})])
+            report = json.loads((out / "report.json").read_text())
+            self.assertEqual(2, result)
+            self.assertEqual("transport_failed", report["report_status"])
+            self.assertEqual("GET", report["request_method"])
+            self.assertEqual(503, report["http_status"])
+            self.assertEqual(300, report["producer_run_id"])
+            self.assertIsNone(report["reruns_executed"])
+            self.assertFalse(report["effects_verified"])
+            self.assertEqual(1, request.call_count)
+            for text in (stdout, (out / "report.json").read_text()):
+                self.assertNotIn("secret-response", text)
+                self.assertNotIn("mock-token", text)
+                self.assertNotIn("private", text)
+
+    def test_post_failure_after_partial_execution_never_claims_no_work(self):
+        import json, tempfile
+        from unittest.mock import Mock
+        pr = module.PullRequest(1, "PR", "", "a" * 40, "test")
+        runs = [make_run(conclusion="timed_out"),
+                module.WorkflowRun(11, "CI — ReqSys v2 Enterprise", "completed",
+                                   "timed_out", 1, "", "2026-08-29T11:00:00Z")]
+        rerun = Mock(side_effect=[None, module.GitHubTransportError("POST", 503)])
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            result, _ = self.run_main(out, [
+                ("select_prs", {"return_value": ([pr], None)}),
+                ("fetch_runs_for_sha", {"return_value": runs}),
+                ("rerun_failed_jobs", {"new": rerun}),
+            ], execute=True)
+            report = json.loads((out / "report.json").read_text())
+            self.assertEqual(2, result)
+            self.assertEqual(2, rerun.call_count)
+            self.assertEqual("POST", report["request_method"])
+            self.assertIsNone(report["reruns_executed"])
+            self.assertFalse(report["effects_verified"])
+
+    def test_success_writes_bound_complete_receipt(self):
+        import json, tempfile
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            result, _ = self.run_main(out, [
+                ("select_prs", {"return_value": ([], None)}),
+            ])
+            report = json.loads((out / "report.json").read_text())
+            self.assertEqual(0, result)
+            self.assertEqual("completed", report["report_status"])
+            self.assertEqual(300, report["producer_run_id"])
+            self.assertEqual(0, report["reruns_executed"])
+
+    def test_connection_failure_has_no_raw_reason(self):
+        import tempfile, json
+        from urllib.error import URLError
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            result, stdout = self.run_main(out, [
+                ("urlopen", {"side_effect": URLError("private transport reason")}),
+            ])
+            report = json.loads((out / "report.json").read_text())
+            self.assertEqual(2, result)
+            self.assertEqual("github_connection_error", report["error_code"])
+            self.assertIsNone(report["http_status"])
+            self.assertNotIn("private transport reason", stdout)
+
+    def test_issue_get_503_after_confirmed_rerun_is_fail_closed_end_to_end(self):
+        import io, json, tempfile
+        from urllib.error import HTTPError
+        from unittest.mock import Mock
+        from scripts.teams_notification_admission import AdmissionError, classify_workflow_run
+
+        pr = module.PullRequest(3179, "PR", "", "a" * 40, "test")
+        failure = HTTPError("https://example.invalid/issues/3179", 503, "unavailable",
+                            {}, io.BytesIO(b"synthetic-private-response"))
+        request = Mock(side_effect=failure)
+        rerun = Mock()
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            result, _ = self.run_main(out, [
+                ("select_prs", {"return_value": ([pr], None)}),
+                ("fetch_runs_for_sha", {"return_value": [make_run(conclusion="timed_out")]}),
+                ("ensure_labels", {"return_value": None}),
+                ("rerun_failed_jobs", {"new": rerun}),
+                ("urlopen", {"new": request}),
+            ], execute=True, skip_labels=False)
+            report = json.loads((out / "report.json").read_text())
+            self.assertEqual(2, result)
+            rerun.assert_called_once()
+            request.assert_called_once()
+            self.assertEqual("GET", request.call_args.args[0].get_method())
+            self.assertTrue(request.call_args.args[0].full_url.endswith("/issues/3179"))
+            self.assertIsNone(report["reruns_executed"])
+            with self.assertRaisesRegex(AdmissionError, "^source_execution_failed$"):
+                classify_workflow_run(
+                    {"name": "PR CI Remediation", "id": 300, "conclusion": "failure"},
+                    lambda *_: report,
+                )
