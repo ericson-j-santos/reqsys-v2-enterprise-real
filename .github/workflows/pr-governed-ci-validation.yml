@@ -34,7 +34,22 @@ jobs:
   validate-pr-ci:
     name: Validar CI governado do PR
     runs-on: ubuntu-latest
+    outputs:
+      governance: ${{ steps.scope.outputs.result }}
     steps:
+      - name: Identificar alterações de governança pela API
+        id: scope
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo, pull_number: pr.number, per_page: 100
+            });
+            if (files.length !== pr.changed_files) throw new Error('INCOMPLETE_PR_FILES');
+            const paths = new Set([".github/workflows/repository-governance-agent.yml","tests/test_repository_governance_agent.py",".github/workflows/pr-governed-ci-validation.yml"]);
+            return files.some(f => paths.has(f.filename) || paths.has(f.previous_filename));
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Resolver PR alvo
@@ -100,7 +115,8 @@ jobs:
 
   validator-pr-governance:
     name: Validator tecnico isolado / SHA-bound
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: validate-pr-ci
+    if: needs.validate-pr-ci.outputs.governance == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
@@ -169,9 +185,6 @@ jobs:
           assert p["pr"]["head_sha"] == os.environ["EXPECTED_HEAD"], "REVIEW_FALLBACK_OR_HEAD_DRIFT"
           assert p["pr"]["state"] == "open" and p["pr"]["base_ref"] == "main"
           assert p["summary"]["severity"] != "critical", "CRITICAL_REVIEW_FINDING"
-          names = {item["filename"] for item in p["files"]}
-          assert ".github/workflows/repository-governance-agent.yml" in names
-          assert "tests/test_repository_governance_agent.py" in names
           print("TRUSTED_BASE_REVIEW_SHA_CONFIRMED")
           PY
       - name: Testes positivos, negativos, concorrencia e replay da candidata
@@ -180,17 +193,27 @@ jobs:
         run: |
           set -euo pipefail
           python -m pytest -q tests/test_repository_governance_agent.py | tee "$GITHUB_WORKSPACE/validator-evidence/candidate-tests.log"
-      - name: Teste do teste rejeita a versao antiga
+      - name: Rejeitar cópia que admite PR já atualizada
         shell: bash
         run: |
           set -euo pipefail
-          cp candidate/tests/test_repository_governance_agent.py baseline/tests/test_repository_governance_agent.py
-          if (cd baseline && python -m pytest -q tests/test_repository_governance_agent.py -k test_preflight_positive_negative_and_api_failure_both_lanes) > validator-evidence/baseline-negative.log 2>&1; then
+          mkdir -p negative/tests negative/.github/workflows
+          cp candidate/tests/test_repository_governance_agent.py negative/tests/
+          python - <<'PY'
+          from pathlib import Path
+          path = Path(".github/workflows/repository-governance-agent.yml")
+          source = (Path("candidate") / path).read_text()
+          marker = "if (comparison.behind_by > 0) core.setOutput('eligible', 'true');"
+          assert source.count(marker) == 1
+          (Path("negative") / path).write_text(source.replace(marker, marker.replace("> 0", ">= 0"), 1))
+          PY
+          if (cd negative && python -m pytest -q tests/test_repository_governance_agent.py -k test_preflight_positive_negative_and_api_failure_both_lanes) > validator-evidence/baseline-negative.log 2>&1; then
             echo "BASELINE_UNEXPECTEDLY_ACCEPTED" >&2
             exit 1
           fi
           grep -q 'FAILED' validator-evidence/baseline-negative.log
-          grep -q 'readonly_eligibility' validator-evidence/baseline-negative.log
+          grep -q 'AssertionError: lane=self' validator-evidence/baseline-negative.log
+          grep -q 'test_preflight_positive_negative_and_api_failure_both_lanes' validator-evidence/baseline-negative.log
           echo "NEGATIVE_CONTROL_REJECTED_BASELINE"
       - name: Emitir recibo tecnico sem aprovar merge ou App
         shell: bash

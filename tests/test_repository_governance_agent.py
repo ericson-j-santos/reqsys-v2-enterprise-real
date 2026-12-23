@@ -559,3 +559,23 @@ def test_invalid_readiness_never_admits_token():
         result = _simulate_preflight("self", {"behind": 1, "source": source})
         assert result == {"eligible": "false", "comparisons": 0, "error": "INVALID_READINESS_SOURCE"}
     assert _simulate_preflight("self", {"behind": 1, "stale": True})["eligible"] == "false"
+
+def test_governance_scope_single_change_and_unrelated_ci():
+    text = Path(".github/workflows/pr-governed-ci-validation.yml").read_text()
+    script = text.split("id: scope", 1)[1].split("script: |", 1)[1].split("      - name:", 1)[0]
+    assert "needs.validate-pr-ci.outputs.governance == 'true'" in text
+    harness = """
+const assert = require("node:assert/strict")
+const check = async (rows, count = rows.length) => {
+  const context = {repo:{},payload:{pull_request:{number:1,changed_files:count}}}
+  const github = {paginate:async()=>rows,rest:{pulls:{}}}
+""" + script + """
+}
+;(async()=>{
+  for(const filename of [".github/workflows/repository-governance-agent.yml","tests/test_repository_governance_agent.py",".github/workflows/pr-governed-ci-validation.yml"]) assert.equal(await check([{filename}]),true)
+  assert.equal(await check([{filename:".github/workflows/ci.yml"}]),false)
+  assert.equal(await check([{previous_filename:"tests/test_repository_governance_agent.py"}]),true)
+  await assert.rejects(check([],1),/INCOMPLETE_PR_FILES/)
+})().catch(e=>{console.error(e);process.exitCode=1})
+"""
+    subprocess.run(["node","-e",harness],check=True)
