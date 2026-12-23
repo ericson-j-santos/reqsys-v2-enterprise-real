@@ -1,0 +1,17 @@
+{
+  "feature_name": "frontend-parse5-3181",
+  "approvals": {
+    "requirements": true
+  },
+  "files": [
+    "frontend/package-lock.json",
+    "frontend/package.json",
+    "frontend/scripts/dependency-security-gate.mjs",
+    "frontend/scripts/dependency-security-gate.test.mjs"
+  ],
+  "sdd_gate": {
+    "tests": [
+      "frontend/scripts/dependency-security-gate.test.mjs"
+    ]
+  }
+}
