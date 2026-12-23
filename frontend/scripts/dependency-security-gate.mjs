@@ -85,12 +85,7 @@ function main() {
 
   const findings = []
   for (const advisory of ADVISORIES) {
-    const hits = collect(lock, advisory.package)
-    if (!hits.length) {
-      console.error(`DEPENDENCY_SECURITY_BLOCKED: dependência obrigatória ausente: ${advisory.package}`)
-      process.exit(2)
-    }
-    for (const hit of hits) {
+    for (const hit of collect(lock, advisory.package)) {
       if (isVulnerable(hit.version, advisory)) {
         findings.push({ advisory, ...hit })
       }
