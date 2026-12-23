@@ -9,13 +9,14 @@
     "design": false,
     "tasks": false
   },
-  "description": "Reparo de regressão no branch sync: pré-admissão somente leitura impede solicitar token da GitHub App para PRs inelegíveis ou já atualizadas, preservando CAS, controles de mutação e falha fechada para sincronizações necessárias. Revisão aprovada do requisito 14 após startup_failure em 51220841300. Validação independente exigida.",
+  "description": "Reparo de regressão no branch sync: pré-admissão somente leitura impede solicitar token da GitHub App para PRs inelegíveis ou já atualizadas, preservando CAS, controles de mutação e falha fechada para sincronizações necessárias. Revisão aprovada do requisito 14 após startup_failure em 51220841300. Validação independente exigida. Requisito 14: admitir sincronização por atraso exclusivo comprovado, mantendo a reprovação da prontidão.",
   "scope": "github-ci-dev",
   "files": [
     ".github/workflows/repository-governance-agent.yml",
     ".github/workflows/pr-governed-ci-validation.yml",
     "tests/test_repository_governance_agent.py",
-    "docs/runbooks/governed-merge-queue.md"
+    "docs/runbooks/governed-merge-queue.md",
+    ".github/workflows/pre-pr-readiness.yml"
   ],
   "sdd_gate": {
     "tests": [

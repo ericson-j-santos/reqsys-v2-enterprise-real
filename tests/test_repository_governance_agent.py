@@ -404,7 +404,7 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const options = input.options;
 const owner = 'test-owner', repo = 'test-repo';
 const pr = {
-  number: 123,
+  number: 123, changed_files: 1,
   state: options.closed ? 'closed' : 'open',
   draft: !!options.draft,
   labels: options.recovered ? [{name: 'ci:recuperado'}] : [],
@@ -418,9 +418,9 @@ const pr = {
 };
 const calls = {compare: 0};
 const github = {
-  paginate: async () => options.empty ? [] : [pr],
+  paginate: async (fn) => fn === 'files' ? [{filename:options.control || 'docs/a.md'}] : options.empty ? [] : [pr],
   rest: {
-    pulls: {list: () => {}, get: async () => ({data: pr})},
+    pulls: {listFiles: "files", list: () => {}, get: async () => ({data: pr})},
     repos: {
       getBranch: async () => ({data: {commit: {sha: 'b'.repeat(40)}}}),
       compareCommitsWithBasehead: async () => {
@@ -432,6 +432,12 @@ const github = {
   },
 };
 const context = {repo: {owner, repo}, payload: {workflow_run: {workflow_id:357164606, path:".github/workflows/pre-pr-readiness.yml", event:"pull_request", conclusion:"success", head_repository:{full_name:owner+"/"+repo}, head_sha:"a".repeat(40), pull_requests:[{number:123,head:{sha:"a".repeat(40)}}], ...options.source}}};
+const fetch = async () => ({ok: !options.unavailable, json: async()=>({
+  total_count:1, jobs:[{name:'READY_FOR_PR',run_id:44,run_attempt:1,head_sha:'a'.repeat(40),conclusion:'failure',
+  steps:[{name:'SOURCE_STALE_ONLY_V1',number:10,conclusion:options.proof || 'success'},
+  {name:'Bloquear publicação de PR quando não estiver pronta',number:11,conclusion:'failure'},
+  ...(options.extra ? [{name:'other',conclusion:'failure'}] : [])]}]
+})});
 const outputs = {};
 const core = {
   setOutput: (key, value) => { outputs[key] = value; },
@@ -442,8 +448,8 @@ const core = {
   let error = null;
   try {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-    await new AsyncFunction('github', 'context', 'core', input.source)(
-      github, context, core
+    await new AsyncFunction('github', 'context', 'core', 'fetch', input.source)(
+      github, context, core, fetch
     );
   } catch (exception) {
     error = String(exception.message);
@@ -554,7 +560,7 @@ def test_governance_validator_workflow_is_readonly_and_sha_bound() -> None:
 
 def test_invalid_readiness_never_admits_token():
     for source in ({"workflow_id": 1}, {"path": "wrong"}, {"event": "push"},
-                   {"conclusion": "failure"}, {"head_repository": {"full_name": "other/fork"}},
+                   {"conclusion": "cancelled"}, {"head_repository": {"full_name": "other/fork"}},
                    {"pull_requests": []}, {"pull_requests": [{}, {}]}, {"head_sha": "b"*40}):
         result = _simulate_preflight("self", {"behind": 1, "source": source})
         assert result == {"eligible": "false", "comparisons": 0, "error": "INVALID_READINESS_SOURCE"}
@@ -579,3 +585,33 @@ const check = async (rows, count = rows.length) => {
 })().catch(e=>{console.error(e);process.exitCode=1})
 """
     subprocess.run(["node","-e",harness],check=True)
+
+def test_stale_only_exact_attempt_and_rejection():
+    source = {"conclusion":"failure","id":44,"run_attempt":1,
+              "pull_requests":[{"number":123,"head":{"sha":"a"*40},"base":{"sha":"b"*40}}]}
+    args = {"source":source,"behind":1}
+    assert _simulate_preflight("self",args)["eligible"] == "true"
+    for bad in ({"behind":0},{"proof":"skipped"},{"proof":"failure"},{"extra":True},
+                {"source":dict(source,run_attempt=2)},{"unavailable":True},
+                {"control":"scripts/pre_pr_readiness.py"},{"stale":True}):
+        assert _simulate_preflight("self",{**args,**bad})["eligible"] == "false"
+
+def test_stale_proof_requires_exclusive_blocker(tmp_path):
+    import sys, textwrap
+    source = Path(".github/workflows/pre-pr-readiness.yml").read_text()
+    code = source.split("name: SOURCE_STALE_ONLY_V1",1)[1].split("<<'PY'\n",1)[1].split("\n          PY",1)[0]
+    folder = tmp_path / "artifacts/pre-pr-readiness"
+    folder.mkdir(parents=True)
+    p = dict(status="blocked", base_ref="main", base_sha="b"*40, head_sha="a"*40,
+             changed_files=["a"], behind_by=1, correlation_id="test",
+             blockers=["branch está 1 commit(s) atrás de main; atualizar antes da PR"],
+             checks=[{"status":"passed"}], preventive_invariants=[
+                 {"name":name, "status":"passed"} for name in ("sdd:contract","security:changed-diff",
+                 "workflow:surface-budget","workflow:action-immutability","workflow:regression-contracts")])
+    for bad in ({},{"blockers":p["blockers"]+["security"]},{"behind_by":0},{"checks":[]},
+                {"checks":[{"status":"failed"}]},{"head_sha":"x"},{"base_sha":"x"},
+                {"correlation_id":"old"},{"preventive_invariants":[]}):
+        (folder / "pre-pr-readiness.json").write_text(json.dumps({**p,**bad}))
+        result = subprocess.run([sys.executable,"-I","-c",textwrap.dedent(code)],cwd=tmp_path,
+            capture_output=True,env=dict(os.environ,EXPECTED_BASE=p["base_sha"],EVALUATED_SHA=p["head_sha"],CORRELATION_ID="test"))
+        assert (result.returncode == 0) == (not bad), result.stderr
