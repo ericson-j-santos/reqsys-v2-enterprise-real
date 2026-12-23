@@ -51,11 +51,16 @@ test('aprova parse5 corrigido (8.1.1)', () => {
   assert.match(result.stdout, /DEPENDENCY_SECURITY_OK/)
 })
 
-test('aprova quando parse5 não está no lockfile', () => {
+test('bloqueia quando parse5 não está no lockfile', () => {
   const lock = lockWithParse5('8.1.1')
   delete lock.packages['node_modules/parse5']
   const result = run(fixture(lock))
-  assert.equal(result.status, 0)
+  assert.equal(result.status, 2)
+  assert.match(result.stderr, /ausente: parse5/)
+})
+
+test('bloqueia versão ilegível de parse5', () => {
+  assert.equal(run(fixture(lockWithParse5('ilegível'))).status, 1)
 })
 
 test('detecta cópia aninhada vulnerável de parse5', () => {

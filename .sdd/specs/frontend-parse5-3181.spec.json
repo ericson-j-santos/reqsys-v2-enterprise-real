@@ -7,11 +7,13 @@
     "frontend/package-lock.json",
     "frontend/package.json",
     "frontend/scripts/dependency-security-gate.mjs",
-    "frontend/scripts/dependency-security-gate.test.mjs"
+    "frontend/scripts/dependency-security-gate.test.mjs",
+    "tests/test_dependency_security_refresh_20260930.py"
   ],
   "sdd_gate": {
     "tests": [
-      "frontend/scripts/dependency-security-gate.test.mjs"
+      "frontend/scripts/dependency-security-gate.test.mjs",
+      "tests/test_dependency_security_refresh_20260930.py"
     ]
   }
 }
