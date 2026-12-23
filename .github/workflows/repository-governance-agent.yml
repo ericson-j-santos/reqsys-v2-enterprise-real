@@ -3,9 +3,9 @@ name: Repository Governance Agent
 on:
   push:
     branches: [main]
-  pull_request_target:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: ["Pre-PR Readiness Gate"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -13,17 +13,93 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: repository-governance-agent-${{ github.event_name == 'push' && 'main-sync' || github.event.pull_request.number || github.run_id }}
+  group: repository-governance-agent-${{ github.event_name == 'push' && 'main-sync' || github.event.workflow_run.pull_requests[0].number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   sync-current-pr:
     name: Sincronizar a própria PR quando a main avançar
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Verificar elegibilidade somente leitura antes do token
+        id: readonly_eligibility
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            core.setOutput('eligible', 'false');
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            if (run?.workflow_id !== 357164606 || run.path !== '.github/workflows/pre-pr-readiness.yml' ||
+                run.event !== 'pull_request' || !['success', 'failure'].includes(run.conclusion) ||
+                run.head_repository?.full_name !== owner + '/' + repo ||
+                !Array.isArray(run.pull_requests) || run.pull_requests.length !== 1 ||
+                !/^[0-9a-f]{40}$/.test(run.head_sha) || run.pull_requests[0]?.head?.sha !== run.head_sha) {
+              core.setFailed('INVALID_READINESS_SOURCE');
+              return;
+            }
+            const number = run.pull_requests[0].number;
+            if (!Number.isSafeInteger(number) || number < 1) {
+              core.setFailed('INVALID_PR_NUMBER');
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            const recovered = (pr.labels || []).some((label) => label.name === 'ci:recuperado');
+            if (pr.head.sha !== run.head_sha || pr.state !== 'open' || (pr.draft && !recovered) ||
+                pr.base.ref !== 'main' || pr.head.repo?.full_name !== owner + '/' + repo) {
+              core.notice('BRANCH_SYNC_NOT_ELIGIBLE');
+              return;
+            }
+            if (pr.mergeable !== true || pr.mergeable_state === 'dirty') {
+              core.notice('BRANCH_SYNC_MERGEABILITY_NOT_READY');
+              return;
+            }
+            const { data: base } = await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
+            const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
+              owner, repo, basehead: base.commit.sha + '...' + pr.head.sha,
+            });
+            if (!Number.isInteger(comparison.behind_by) || comparison.behind_by < 0) {
+              core.setFailed('INVALID_BRANCH_COMPARISON');
+              return;
+            }
+            if (run.conclusion === 'failure') {
+              if (!(comparison.behind_by > 0 && run.pull_requests[0].base?.sha === base.commit.sha &&
+                    Number.isSafeInteger(run.id) && run.id > 0 &&
+                    Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0)) {
+                core.setFailed('STALE_SOURCE_DRIFT');
+                return;
+              }
+              const files = await github.paginate(github.rest.pulls.listFiles, {owner, repo, pull_number:number, per_page:100});
+              const controls = new Set([run.path, 'scripts/pre_pr_readiness.py', 'scripts/ci_admission_manifest.py']);
+              if (files.length !== pr.changed_files || files.some(f => controls.has(f.filename) || controls.has(f.previous_filename))) {
+                core.setFailed('STALE_UNTRUSTED_CONTROLS');
+                return;
+              }
+              // Public metadata only. No candidate checkout, artifact, secret or extra permission.
+              const url = 'https://api.github.com/repos/' + owner + '/' + repo +
+                '/actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs';
+              const response = await fetch(url, {redirect:'error', signal:AbortSignal.timeout(10000),
+                headers:{'User-Agent':'reqsys-readiness-proof'}});
+              if (!response.ok) throw new Error('STALE_JOB_UNAVAILABLE');
+              const result = await response.json();
+              const job = result.jobs?.[0];
+              const steps = job?.steps || [];
+              const failed = steps.filter(s => s.conclusion === 'failure');
+              if (result.total_count !== 1 || result.jobs?.length !== 1 || job?.name !== 'READY_FOR_PR' ||
+                  job.run_id !== run.id || job.run_attempt !== run.run_attempt || job.head_sha !== run.head_sha ||
+                  job.conclusion !== 'failure' || failed.length !== 1 ||
+                  failed[0].name !== 'Bloquear publicação de PR quando não estiver pronta' ||
+                  !steps.some(s => s.name === 'SOURCE_STALE_ONLY_V1' && s.conclusion === 'success' && s.number < failed[0].number)) {
+                core.setFailed('STALE_ONLY_NOT_PROVEN');
+                return;
+              }
+            }
+            if (comparison.behind_by > 0) core.setOutput('eligible', 'true');
+            else core.notice('BRANCH_SYNC_ALREADY_CURRENT');
       - name: Validar configuração da GitHub App
+        if: steps.readonly_eligibility.outputs.eligible == 'true'
         shell: bash
         env:
           APP_ID: ${{ vars.REQSYS_STACK_REBASE_APP_ID }}
@@ -36,6 +112,7 @@ jobs:
           fi
 
       - name: Gerar token temporário de branch sync
+        if: steps.readonly_eligibility.outputs.eligible == 'true'
         id: app-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
         with:
@@ -46,6 +123,7 @@ jobs:
           permission-contents: write
 
       - name: Atualizar PR atual com proteção por HEAD
+        if: steps.readonly_eligibility.outputs.eligible == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -209,7 +287,7 @@ jobs:
             }
 
             const { owner, repo } = context.repo;
-            const prNumber = Number(context.payload.pull_request.number);
+            const prNumber = Number(context.payload.workflow_run.pull_requests[0].number);
 
             const { data: observed } = await github.rest.pulls.get({
               owner, repo, pull_number: prNumber,
@@ -219,6 +297,7 @@ jobs:
             const recoveredDraft = observed.draft && observedLabelNames.includes('ci:recuperado');
 
             if (
+              observed.head.sha !== context.payload.workflow_run.head_sha ||
               observed.state !== 'open' ||
               (observed.draft && !recoveredDraft) ||
               observed.base.ref !== 'main' ||
@@ -258,6 +337,11 @@ jobs:
               owner, repo, branch: current.base.ref,
             });
             const baseSha = baseBranch.commit.sha;
+            const trigger = context.payload.workflow_run;
+            if (trigger.conclusion === 'failure' && trigger.pull_requests[0].base.sha !== baseSha) {
+              core.setFailed('STALE_BASE_DRIFT');
+              return;
+            }
             const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
               owner, repo, basehead: baseSha + '...' + expectedHeadSha,
             });
@@ -296,7 +380,46 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
+      - name: Verificar elegibilidade somente leitura antes do token
+        id: readonly_eligibility
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            core.setOutput('eligible', 'false');
+            const { owner, repo } = context.repo;
+            const summaries = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', base: 'main', per_page: 100,
+              sort: 'updated', direction: 'asc',
+            });
+            const recovered = summaries
+              .filter((item) => (item.labels || []).some((label) => label.name === 'ci:recuperado'))
+              .sort((a, b) => Number(a.number) - Number(b.number));
+            const candidates = recovered.length > 0 ? recovered.slice(0, 1) : summaries;
+            for (const summary of candidates) {
+              const { data: pr } = await github.rest.pulls.get({
+                owner, repo, pull_number: Number(summary.number),
+              });
+              const recoveredDraft = (pr.labels || []).some((item) => item.name === 'ci:recuperado');
+              if (pr.state !== 'open' || (pr.draft && !recoveredDraft) ||
+                  pr.base.ref !== 'main' || pr.head.repo?.full_name !== owner + '/' + repo ||
+                  pr.mergeable !== true || pr.mergeable_state === 'dirty') continue;
+              const { data: base } = await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
+              const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
+                owner, repo, basehead: base.commit.sha + '...' + pr.head.sha,
+              });
+              if (!Number.isInteger(comparison.behind_by) || comparison.behind_by < 0) {
+                core.setFailed('INVALID_BRANCH_COMPARISON');
+                return;
+              }
+              if (comparison.behind_by > 0) {
+                core.setOutput('eligible', 'true');
+                return;
+              }
+            }
+            core.notice('NO_ELIGIBLE_BRANCH_SYNC');
       - name: Validar configuração da GitHub App
+        if: steps.readonly_eligibility.outputs.eligible == 'true'
         shell: bash
         env:
           APP_ID: ${{ vars.REQSYS_STACK_REBASE_APP_ID }}
@@ -309,6 +432,7 @@ jobs:
           fi
 
       - name: Gerar token temporário de branch sync
+        if: steps.readonly_eligibility.outputs.eligible == 'true'
         id: app-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
         with:
@@ -319,6 +443,7 @@ jobs:
           permission-contents: write
 
       - name: Atualizar branches com proteção por HEAD
+        if: steps.readonly_eligibility.outputs.eligible == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           MAX_BRANCH_SYNCS: "3"

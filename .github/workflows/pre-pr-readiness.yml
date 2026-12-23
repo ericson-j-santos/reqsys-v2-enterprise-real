@@ -195,6 +195,32 @@ jobs:
           PY
           fi
 
+      - name: SOURCE_STALE_ONLY_V1
+        if: success() && github.event_name == 'pull_request' && steps.contract.outcome == 'success' && steps.readiness.outputs.exit_code == '1' && steps.admission.outcome == 'success'
+        env:
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python -I - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = json.loads(Path("artifacts/pre-pr-readiness/pre-pr-readiness.json").read_text())
+          n = p["behind_by"]
+          required = {"sdd:contract", "security:changed-diff", "workflow:surface-budget",
+                      "workflow:action-immutability", "workflow:regression-contracts"}
+          checks = p["checks"]
+          invariants = p["preventive_invariants"]
+          if not (type(n) is int and n > 0 and p["status"] == "blocked" and
+                  p["base_ref"] == "main" and p["base_sha"] == os.environ["EXPECTED_BASE"] and
+                  p["head_sha"] == os.environ["EVALUATED_SHA"] and
+                  p["correlation_id"] == os.environ["CORRELATION_ID"] and
+                  p["changed_files"] and checks and
+                  required <= {i["name"] for i in invariants} and
+                  all(i["status"] == "passed" for i in checks + invariants) and
+                  p["blockers"] == [f"branch está {n} commit(s) atrás de main; atualizar antes da PR"]):
+              raise SystemExit("STALE_ONLY_NOT_PROVEN")
+          print("SOURCE_STALE_ONLY_V1")
+          PY
+
       - name: Bloquear publicação de PR quando não estiver pronta
         if: always()
         shell: bash
