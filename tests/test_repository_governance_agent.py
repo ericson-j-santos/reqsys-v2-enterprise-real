@@ -597,7 +597,8 @@ def test_stale_only_exact_attempt_and_rejection():
         assert _simulate_preflight("self",{**args,**bad})["eligible"] == "false"
 
 def test_stale_proof_requires_exclusive_blocker(tmp_path):
-    import sys, textwrap
+    import sys
+    import textwrap
     source = Path(".github/workflows/pre-pr-readiness.yml").read_text()
     code = source.split("name: SOURCE_STALE_ONLY_V1",1)[1].split("<<'PY'\n",1)[1].split("\n          PY",1)[0]
     folder = tmp_path / "artifacts/pre-pr-readiness"
