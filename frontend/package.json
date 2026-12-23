@@ -14,6 +14,8 @@
         "check:msal-state": "node scripts/check-msal-state.mjs",
         "test:msal-state": "node --test scripts/check-msal-state.test.mjs scripts/msal-storage-state-sanitizer.test.cjs",
         "test:readiness": "node --test scripts/frontend-readiness-gate.test.mjs",
+        "test:dependency-security": "node --test scripts/dependency-security-gate.test.mjs",
+        "validate:dependency-security": "node scripts/dependency-security-gate.mjs",
         "readiness:frontend": "node scripts/frontend-readiness-gate.mjs",
         "test:navigation-integrity": "node --test scripts/navigation-integrity-gate.test.mjs",
         "navigation:integrity": "node scripts/navigation-integrity-gate.mjs",
