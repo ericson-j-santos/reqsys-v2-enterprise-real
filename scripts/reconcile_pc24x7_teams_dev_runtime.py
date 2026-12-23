@@ -38,13 +38,66 @@ ADMIN_OVERRIDE_NAME = "docker-compose.admin-dev.override.yml"
 PUBLIC_OVERRIDE_NAME = "docker-compose.pc24x7-public-dev.yml"
 PUBLIC_RUNTIME_PROFILE = "pc24x7-public-dev"
 TEAMS_OVERRIDE_REL = Path("config/pc24x7-teams-bot-runtime.override.yml")
+# Mesma allowlist de endpoints locais do preflight do runner
+# (scripts/validate_reqsys_dev_runner.py) e do runbook de diagnóstico:
+# somente pipes locais do Docker Engine/Docker Desktop, nunca endpoint remoto.
+LOCAL_DOCKER_ENDPOINTS = {
+    "npipe:////./pipe/docker_engine": "local_docker_engine",
+    "npipe:////./pipe/dockerdesktoplinuxengine": "local_docker_desktop_linux",
+    "npipe:////./pipe/dockerdesktopwindowsengine": "local_docker_desktop_windows",
+}
+# Únicas classes de evidência aceitas do processo filho de recreate.
+RECREATE_EVIDENCE_CLASSES = {
+    "local_docker_engine",
+    "local_docker_desktop_linux",
+    "local_docker_desktop_windows",
+    "remote_tcp",
+    "remote_ssh",
+    "local_npipe_not_allowlisted",
+    "other_endpoint_scheme",
+}
 
 
 class ReconcileError(RuntimeError):
-    def __init__(self, message: str, *, mutation_state: str = "not_attempted") -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        mutation_state: str = "not_attempted",
+        evidence: dict[str, Any] | None = None,
+    ) -> None:
         super().__init__(message)
         self.mutation_state = mutation_state
         self.mutation_performed = mutation_state != "not_attempted"
+        # Somente contagens/flags sanitizadas; nunca IDs, caminhos ou stderr.
+        self.evidence = dict(evidence or {})
+
+
+
+def _docker_endpoint_class(endpoint: str) -> str:
+    """Classifica sem expor o endpoint observado na evidência."""
+    if endpoint in LOCAL_DOCKER_ENDPOINTS:
+        return LOCAL_DOCKER_ENDPOINTS[endpoint]
+    if endpoint.startswith("tcp://"):
+        return "remote_tcp"
+    if endpoint.startswith("ssh://"):
+        return "remote_ssh"
+    if endpoint.startswith("npipe://"):
+        return "local_npipe_not_allowlisted"
+    return "other_endpoint_scheme"
+
+
+def _sanitized_recreate_evidence(payload: dict[str, Any]) -> dict[str, Any]:
+    raw = payload.get("evidence")
+    if not isinstance(raw, dict):
+        return {}
+    evidence: dict[str, Any] = {}
+    if raw.get("docker_context_validation") == "recreate_validate_local_docker":
+        evidence["docker_context_validation"] = "recreate_validate_local_docker"
+    endpoint_class = raw.get("docker_endpoint_class")
+    if isinstance(endpoint_class, str) and endpoint_class in RECREATE_EVIDENCE_CLASSES:
+        evidence["docker_endpoint_class"] = endpoint_class
+    return evidence
 
 
 def _tool(name: str) -> str:
@@ -192,8 +245,14 @@ def _require_local_docker(cwd: Path) -> None:
         endpoint = str(json.loads(raw)).lower()
     except json.JSONDecodeError as exc:
         raise ReconcileError("docker_context_invalid") from exc
-    if endpoint != "npipe:////./pipe/docker_engine":
-        raise ReconcileError("docker_remote_context_blocked")
+    if endpoint not in LOCAL_DOCKER_ENDPOINTS:
+        raise ReconcileError(
+            "docker_remote_context_blocked",
+            evidence={
+                "docker_context_validation": "reconcile_require_local_docker",
+                "docker_endpoint_class": _docker_endpoint_class(endpoint),
+            },
+        )
 
 
 def _same_path(left: Path, right: Path) -> bool:
@@ -291,36 +350,58 @@ def _recover_public_override_from_siblings(
     return proven[0]
 
 
-def _discover_runtime() -> tuple[Path, Path, Path, str]:
-    cwd = Path.cwd()
-    _require_local_docker(cwd)
-    result = _run(
-        [
-            _tool("docker"),
-            "ps",
-            "--filter", f"label=com.docker.compose.project={EXPECTED_PROJECT}",
-            "--filter", "label=com.docker.compose.service=api",
-            "--format", "{{.ID}}",
-        ],
-        cwd=cwd,
-        timeout=60,
+def _api_container_ids(cwd: Path, *, include_stopped: bool) -> list[str]:
+    args = [_tool("docker"), "ps"]
+    if include_stopped:
+        args.append("-a")
+    args += [
+        "--filter", f"label=com.docker.compose.project={EXPECTED_PROJECT}",
+        "--filter", "label=com.docker.compose.service=api",
+        "--format", "{{.ID}}",
+    ]
+    result = _run(args, cwd=cwd, timeout=60)
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def _configured_api_binding_matches(container_id: str, cwd: Path) -> bool:
+    """Prova 8000->8210 pelo HostConfig (válido também com o container parado)."""
+    raw = _inspect_value(container_id, "{{json .HostConfig.PortBindings}}", cwd)
+    try:
+        bindings = json.loads(raw)
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(bindings, dict) or set(bindings) != {"8000/tcp"}:
+        return False
+    entries = bindings.get("8000/tcp")
+    if not isinstance(entries, list) or not entries:
+        return False
+    return all(
+        isinstance(entry, dict)
+        and str(entry.get("HostPort") or "") == DEV_API_PORT
+        and str(entry.get("HostIp") or "") in {"", "0.0.0.0", "::"}
+        for entry in entries
     )
-    ids = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-    if len(ids) != 1:
-        raise ReconcileError("public_api_container_cardinality")
+
+
+def _running_api_binding_matches(container_id: str, cwd: Path) -> bool:
     bindings = [
         line.strip()
-        for line in _run([_tool("docker"), "port", ids[0]], cwd=cwd, timeout=60).stdout.splitlines()
+        for line in _run(
+            [_tool("docker"), "port", container_id], cwd=cwd, timeout=60
+        ).stdout.splitlines()
         if line.strip()
     ]
-    if not bindings or any(
-        not re.fullmatch(r"8000/tcp -> (?:0\.0\.0\.0|\[::\]):8210", line)
+    return bool(bindings) and all(
+        re.fullmatch(r"8000/tcp -> (?:0\.0\.0\.0|\[::\]):8210", line)
         for line in bindings
-    ):
-        raise ReconcileError("dev_api_port_binding_mismatch")
+    )
 
+
+def _prove_api_identity(
+    container_id: str, cwd: Path
+) -> tuple[Path, Path, Path, str]:
     labels = {
-        name: _inspect_value(ids[0], f'{{{{index .Config.Labels "{name}"}}}}', cwd)
+        name: _inspect_value(container_id, f'{{{{index .Config.Labels "{name}"}}}}', cwd)
         for name in (
             "com.docker.compose.project",
             "com.docker.compose.service",
@@ -364,6 +445,89 @@ def _discover_runtime() -> tuple[Path, Path, Path, str]:
             cwd,
         )
     return runtime_root.resolve(strict=True), admin_candidates[0], public_override, project
+
+
+def _discover_runtime() -> tuple[Path, Path, Path, str, dict[str, Any]]:
+    cwd = Path.cwd()
+    _require_local_docker(cwd)
+    running_ids = _api_container_ids(cwd, include_stopped=False)
+    all_ids = _api_container_ids(cwd, include_stopped=True)
+    stopped_ids = [item for item in all_ids if item not in set(running_ids)]
+    discovery: dict[str, Any] = {
+        "project": EXPECTED_PROJECT,
+        "service": "api",
+        "candidate_count": len(all_ids),
+        "running_count": len(running_ids),
+        "stopped_count": len(stopped_ids),
+        "start_attempted": False,
+        "recovered_stopped_container": False,
+    }
+    if not all_ids:
+        raise ReconcileError("public_api_container_missing", evidence=discovery)
+    if len(all_ids) > 1 or not set(running_ids).issubset(all_ids):
+        raise ReconcileError("public_api_container_ambiguous", evidence=discovery)
+
+    container_id = all_ids[0]
+    if running_ids:
+        if not _running_api_binding_matches(container_id, cwd):
+            raise ReconcileError("dev_api_port_binding_mismatch", evidence=discovery)
+        identity = _prove_api_identity(container_id, cwd)
+        return (*identity, discovery)
+
+    # Exatamente um candidato parado: só iniciar após provar identidade
+    # completa (labels, working_dir, overrides/siblings e binding configurado).
+    if not _configured_api_binding_matches(container_id, cwd):
+        raise ReconcileError(
+            "stopped_api_container_identity_not_proven", evidence=discovery
+        )
+    try:
+        identity = _prove_api_identity(container_id, cwd)
+    except ReconcileError as exc:
+        raise ReconcileError(
+            "stopped_api_container_identity_not_proven", evidence=discovery
+        ) from exc
+
+    discovery["start_attempted"] = True
+    try:
+        started = _run(
+            [_tool("docker"), "start", container_id],
+            cwd=cwd,
+            timeout=120,
+            check=False,
+        )
+    except ReconcileError:
+        # Timeout/spawn durante o start: mutação pode ter ocorrido.
+        raise ReconcileError(
+            "public_api_container_start_failed",
+            mutation_state="attempted_unverified",
+            evidence=discovery,
+        ) from None
+    if started.returncode != 0:
+        raise ReconcileError(
+            "public_api_container_start_failed",
+            mutation_state="attempted_unverified",
+            evidence=discovery,
+        )
+    try:
+        running_after = _api_container_ids(cwd, include_stopped=False)
+        discovery["running_count_after_start"] = len(running_after)
+        binding_ok = running_after == [container_id] and (
+            _running_api_binding_matches(container_id, cwd)
+        )
+    except ReconcileError:
+        raise ReconcileError(
+            "public_api_container_start_unverified",
+            mutation_state="attempted_unverified",
+            evidence=discovery,
+        ) from None
+    if not binding_ok:
+        raise ReconcileError(
+            "public_api_container_start_unverified",
+            mutation_state="attempted_unverified",
+            evidence=discovery,
+        )
+    discovery["recovered_stopped_container"] = True
+    return (*identity, discovery)
 
 
 def _origin_is_expected(raw: str) -> bool:
@@ -527,7 +691,11 @@ def _recreate_api(
             code = str(payload.get("error_code") or "recreate_failed")
             if not re.fullmatch(r"[a-z0-9_]+", code):
                 code = "recreate_failed"
-            raise ReconcileError(code, mutation_state=child_state)
+            raise ReconcileError(
+                code,
+                mutation_state=child_state,
+                evidence=_sanitized_recreate_evidence(payload),
+            )
         if child_state != "verified":
             raise ReconcileError(
                 "recreate_not_verified", mutation_state=child_state
@@ -537,7 +705,9 @@ def _recreate_api(
         state = exc.mutation_state
         if mutation_state != "not_attempted" and state == "not_attempted":
             state = mutation_state
-        raise ReconcileError(str(exc), mutation_state=state) from None
+        raise ReconcileError(
+            str(exc), mutation_state=state, evidence=exc.evidence
+        ) from None
     finally:
         child_env["TEAMS_BOT_SECRET"] = ""
         bot_secret = ""
@@ -609,28 +779,42 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         raise ReconcileError("expected_sha_invalid")
     _require_host()
 
-    runtime_root, admin_override, public_override, project = _discover_runtime()
-    sync = _sync_runtime_repo(runtime_root, args.expected_sha)
-    public_override = _validate_public_override(runtime_root, public_override, args.expected_sha)
-    recreate = _recreate_api(
-        runtime_root,
-        admin_override,
-        public_override,
-        args.expected_sha,
-        args.vault_name,
-        args.expected_tenant_id,
-    )
+    runtime_root, admin_override, public_override, project, discovery = _discover_runtime()
     try:
-        runtime = _verify_runtime(args.expected_sha)
+        sync = _sync_runtime_repo(runtime_root, args.expected_sha)
+        public_override = _validate_public_override(
+            runtime_root, public_override, args.expected_sha
+        )
+        recreate = _recreate_api(
+            runtime_root,
+            admin_override,
+            public_override,
+            args.expected_sha,
+            args.vault_name,
+            args.expected_tenant_id,
+        )
+        try:
+            runtime = _verify_runtime(args.expected_sha)
+        except ReconcileError as exc:
+            raise ReconcileError(
+                str(exc), mutation_state="attempted_unverified"
+            ) from None
+        except Exception:
+            raise ReconcileError(
+                "runtime_verify_unknown",
+                mutation_state="attempted_unknown",
+            ) from None
     except ReconcileError as exc:
-        raise ReconcileError(
-            str(exc), mutation_state="attempted_unverified"
-        ) from None
-    except Exception:
-        raise ReconcileError(
-            "runtime_verify_unknown",
-            mutation_state="attempted_unknown",
-        ) from None
+        # Um start de recuperação já tentado nunca volta a "not_attempted".
+        merged_evidence = {**discovery, **exc.evidence}
+        if discovery.get("start_attempted") and exc.mutation_state == "not_attempted":
+            raise ReconcileError(
+                str(exc),
+                mutation_state="attempted_unverified",
+                evidence=merged_evidence,
+            ) from None
+        exc.evidence = merged_evidence
+        raise
 
     evidence = {
         "schema_version": "1.0.0",
@@ -641,6 +825,7 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         "correlation_id": args.correlation_id,
         "expected_sha": args.expected_sha.lower(),
         "runtime_root_discovered_from_compose": True,
+        "api_container_discovery": discovery,
         "admin_override_reused": True,
         "teams_override_reused": True,
         "public_dev_override_reused": True,
@@ -695,6 +880,7 @@ def main() -> int:
             "validation_failed_after_mutation": bool(
                 getattr(exc, "mutation_performed", False)
             ),
+            "discovery": dict(getattr(exc, "evidence", {}) or {}),
             "secret_value_exposed": False,
             "production_touched": False,
         }

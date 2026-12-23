@@ -1,0 +1,47 @@
+{
+  "acceptance_criteria": [
+    "Os três pipes locais da allowlist são aceitos por reconcile e recreate.",
+    "Endpoint remoto (tcp://, ssh://), outro pipe ou outro esquema continua bloqueado com docker_remote_context_blocked e subcausa sanitizada por classe, sem endpoint bruto.",
+    "Overrides DOCKER_HOST/DOCKER_CONTEXT continuam bloqueados antes de qualquer comando Docker.",
+    "Evidência do recreate só é propagada ao reconcile por allowlist de chaves/classes/tipos.",
+    "Nenhum merge, deploy ou rerun de workflow é realizado por este incremento."
+  ],
+  "approvals": {
+    "design": true,
+    "requirements": true,
+    "tasks": true
+  },
+  "created_at": "2026-12-18",
+  "description": "Alinhar reconcile e recreate do Teams DEV à mesma allowlist de pipes locais Docker do preflight. O Bootstrap run 50865739514 na main bed8e07 passou pela descoberta/sincronização e foi bloqueado depois da mutação porque validate_local_docker ainda aceitava somente docker_engine.",
+  "feature_name": "teams-reconcile-docker-allowlist",
+  "files": [
+    "scripts/reconcile_pc24x7_teams_dev_runtime.py",
+    "scripts/recreate_cofre_dev_pc24x7.py",
+    "tests/test_reconcile_pc24x7_teams_dev_runtime.py",
+    "tests/test_pc24x7_public_dev_auth_contract.py"
+  ],
+  "increment_type": "gap_fix",
+  "phase": "implementation",
+  "project": "ReqSys v2 Enterprise — PC24x7 Teams DEV",
+  "risk": {
+    "admin_permissions": false,
+    "deploy": false,
+    "merge": false,
+    "production": false,
+    "protected_branch_write": false,
+    "secrets_mutation": false
+  },
+  "scope": "pc24x7-teams-dev-reconcile-recreate",
+  "sdd_gate": {
+    "evidence_contract": "Provar por teste que os três pipes locais são aceitos por reconcile e recreate; tcp/ssh/outro pipe/outro esquema bloqueiam com classe sanitizada sem endpoint bruto; overrides continuam bloqueados; evidência filha fora da allowlist ou malformada não propaga.",
+    "pre_pr_tests": [
+      "tests/test_reconcile_pc24x7_teams_dev_runtime.py",
+      "tests/test_pc24x7_public_dev_auth_contract.py"
+    ],
+    "tests": [
+      "tests/test_reconcile_pc24x7_teams_dev_runtime.py",
+      "tests/test_pc24x7_public_dev_auth_contract.py"
+    ]
+  },
+  "updated_at": "2026-12-21"
+}

@@ -656,3 +656,23 @@ def test_pc24x7_public_helpers_have_file_path_import_fallback() -> None:
         assert "except (ImportError, ModuleNotFoundError):" in raw
         assert '"self_hosted_dev_maintenance.py"' in raw
         assert "spec_from_file_location" in raw
+
+
+def test_locator_diagnostic_distinguishes_failure_reasons_sanitized():
+    raw = RESOLVER.read_text(encoding="utf-8")
+    for reason in (
+        "no_messages",
+        "locator_expired",
+        "invalid_signature",
+        "invalid_contract",
+        "http_error",
+        "transport_error",
+    ):
+        assert reason in raw
+    # Código principal preservado para consumidores existentes.
+    assert '"no_valid_fresh_signed_locator"' in raw
+    assert "--diagnostic-output" in raw
+    diagnostic_block = raw.split("function diagnosticFor", 1)[1].split("}", 1)[0]
+    assert "selected_url" not in diagnostic_block
+    assert "payload" not in diagnostic_block
+    assert "TOPIC" not in diagnostic_block

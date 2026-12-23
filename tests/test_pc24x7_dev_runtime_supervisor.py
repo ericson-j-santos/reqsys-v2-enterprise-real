@@ -24,12 +24,13 @@ def test_supervisor_targets_only_dev_gateway():
     assert "stg" not in supervisor.LOCAL_GATEWAY.lower()
 
 
-def test_supervisor_knows_only_live_dev_containers():
-    assert supervisor.CONTAINERS == (
-        "reqsys-live-api-1",
-        "reqsys-live-frontend-1",
-        "reqsys-live-nginx-1",
-    )
+def test_supervisor_discovers_only_canonical_project_by_labels():
+    assert supervisor.EXPECTED_PROJECT == "wt-pc24x7-piloto"
+    assert supervisor.SERVICES == ("api", "frontend", "nginx")
+    raw = (ROOT / "scripts" / "pc24x7_dev_runtime_supervisor.py").read_text(encoding="utf-8")
+    assert "reqsys-live" not in raw
+    assert "label=com.docker.compose.project=" in raw
+    assert "label=com.docker.compose.service=" in raw
 
 
 def test_installer_uses_user_level_recurring_task_and_persistent_copy():
@@ -224,3 +225,241 @@ def test_installer_decision_replay_does_not_create_new_effect(monkeypatch, capsy
     assert first[:3] == second[:3]
     assert first[3] == second[3]
     assert all(call[0] == "schtasks" for call in first[3])
+
+
+def _supervisor_case(monkeypatch, *, overrides=None):
+    """Containers falsos por serviço; nenhum Docker real é tocado."""
+    working = "C:/runtime/piloto"
+    containers = {
+        "api": [{
+            "id": "api-secret-id", "running": False, "working_dir": working,
+            "bindings": {"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8210"}]},
+        }],
+        "frontend": [{
+            "id": "frontend-secret-id", "running": True, "working_dir": working,
+            "bindings": {},
+        }],
+        "nginx": [{
+            "id": "nginx-secret-id", "running": True, "working_dir": working,
+            "bindings": {"80/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8083"}]},
+        }],
+    }
+    for service, value in (overrides or {}).items():
+        containers[service] = value
+    by_id = {
+        item["id"]: (service, item)
+        for service, items in containers.items() for item in items
+    }
+    calls = []
+
+    def fake_run(args, timeout=120):
+        calls.append(args)
+        if args[1] == "ps":
+            assert "-a" in args
+            assert (
+                "label=com.docker.compose.project=wt-pc24x7-piloto" in args
+            ), args
+            service = next(
+                a.rsplit("=", 1)[-1] for a in args
+                if a.startswith("label=com.docker.compose.service=")
+            )
+            ids = [item["id"] for item in containers[service]]
+            return SimpleNamespace(
+                returncode=0, stdout="".join(f"{i}\n" for i in ids), stderr=""
+            )
+        if args[1] == "inspect" and "-f" in args:
+            _service, item = by_id[args[-1]]
+            return SimpleNamespace(
+                returncode=0,
+                stdout="true\n" if item["running"] else "false\n",
+                stderr="",
+            )
+        if args[1] == "inspect":
+            service, item = by_id[args[-1]]
+            payload = [{
+                "Config": {"Labels": {
+                    "com.docker.compose.project": item.get(
+                        "project", "wt-pc24x7-piloto"
+                    ),
+                    "com.docker.compose.service": service,
+                    "com.docker.compose.project.working_dir": item["working_dir"],
+                }},
+                "State": {"Running": item["running"]},
+                "HostConfig": {"PortBindings": item["bindings"]},
+            }]
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+        if args[1] == "start":
+            by_id[args[-1]][1]["running"] = True
+            return SimpleNamespace(returncode=0, stdout=args[-1], stderr="")
+        raise AssertionError(args)
+
+    monkeypatch.setattr(supervisor, "run", fake_run)
+    return containers, calls
+
+
+def test_supervisor_starts_stopped_canonical_api_by_label(monkeypatch):
+    _containers, calls = _supervisor_case(monkeypatch)
+
+    result = supervisor.ensure_containers()
+
+    assert result["ready"] is True
+    assert result["changed"] is True
+    assert result["error_code"] is None
+    assert ["docker", "start", "api-secret-id"] in calls
+    evidence = json.dumps(result)
+    assert "secret-id" not in evidence
+    assert "C:/runtime" not in evidence
+
+
+def test_supervisor_ambiguity_fails_closed_without_any_start(monkeypatch):
+    duplicate = [
+        {"id": "api-a", "running": True, "working_dir": "C:/runtime/piloto",
+         "bindings": {"8000/tcp": [{"HostIp": "", "HostPort": "8210"}]}},
+        {"id": "api-b", "running": False, "working_dir": "C:/runtime/piloto",
+         "bindings": {"8000/tcp": [{"HostIp": "", "HostPort": "8210"}]}},
+    ]
+    _containers, calls = _supervisor_case(monkeypatch, overrides={"api": duplicate})
+
+    result = supervisor.ensure_containers()
+
+    assert result["ready"] is False
+    assert result["error_code"] == "service_container_ambiguous"
+    assert result["services"][0]["candidate_count"] == 2
+    assert not any(args[1] == "start" for args in calls)
+
+
+def test_supervisor_missing_service_fails_closed_without_any_start(monkeypatch):
+    _containers, calls = _supervisor_case(monkeypatch, overrides={"nginx": []})
+
+    result = supervisor.ensure_containers()
+
+    assert result["ready"] is False
+    assert result["error_code"] == "service_container_missing"
+    assert not any(args[1] == "start" for args in calls)
+
+
+def test_supervisor_working_dir_mismatch_fails_closed_without_any_start(monkeypatch):
+    other = [{
+        "id": "nginx-x", "running": False, "working_dir": "C:/outro/checkout",
+        "bindings": {"80/tcp": [{"HostIp": "", "HostPort": "8083"}]},
+    }]
+    _containers, calls = _supervisor_case(monkeypatch, overrides={"nginx": other})
+
+    result = supervisor.ensure_containers()
+
+    assert result["ready"] is False
+    assert result["error_code"] == "working_dir_mismatch"
+    assert "C:/outro" not in json.dumps(result)
+    assert not any(args[1] == "start" for args in calls)
+
+
+def test_supervisor_binding_mismatch_fails_closed_without_any_start(monkeypatch):
+    wrong = [{
+        "id": "api-x", "running": False, "working_dir": "C:/runtime/piloto",
+        "bindings": {"8000/tcp": [{"HostIp": "", "HostPort": "9999"}]},
+    }]
+    _containers, calls = _supervisor_case(monkeypatch, overrides={"api": wrong})
+
+    result = supervisor.ensure_containers()
+
+    assert result["ready"] is False
+    assert result["error_code"] == "service_binding_mismatch"
+    assert not any(args[1] == "start" for args in calls)
+
+
+def test_supervisor_frontend_published_port_fails_closed(monkeypatch):
+    published = [{
+        "id": "frontend-x", "running": False, "working_dir": "C:/runtime/piloto",
+        "bindings": {"5173/tcp": [{"HostIp": "", "HostPort": "5173"}]},
+    }]
+    _containers, calls = _supervisor_case(
+        monkeypatch, overrides={"frontend": published}
+    )
+
+    result = supervisor.ensure_containers()
+
+    assert result["ready"] is False
+    assert result["error_code"] == "service_binding_mismatch"
+    assert not any(args[1] == "start" for args in calls)
+
+
+def test_supervisor_docker_timeout_becomes_sanitized_code(monkeypatch):
+    def raising_run(args, **_kwargs):
+        raise supervisor.subprocess.TimeoutExpired(args, 30)
+
+    monkeypatch.setattr(supervisor.subprocess, "run", raising_run)
+
+    result = supervisor.ensure_containers()
+
+    assert result["ready"] is False
+    assert result["error_code"] == "docker_discovery_failed"
+    assert all(
+        item["error_code"] == "docker_discovery_failed"
+        for item in result["services"]
+    )
+
+
+def test_supervisor_docker_spawn_failure_becomes_sanitized_code(monkeypatch):
+    def raising_run(args, **_kwargs):
+        raise OSError("docker ausente em C:/caminho/secreto")
+
+    monkeypatch.setattr(supervisor.subprocess, "run", raising_run)
+
+    result = supervisor.ensure_containers()
+
+    assert result["error_code"] == "docker_discovery_failed"
+    assert "secreto" not in json.dumps(result)
+
+
+def test_supervisor_malformed_inspect_becomes_sanitized_code(monkeypatch):
+    def fake_run(args, timeout=120):
+        if args[1] == "ps":
+            return SimpleNamespace(returncode=0, stdout="api-id\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="not-json", stderr="")
+
+    monkeypatch.setattr(supervisor, "run", fake_run)
+
+    result = supervisor.ensure_containers()
+
+    assert result["ready"] is False
+    assert result["error_code"] == "service_container_inspect_failed"
+
+
+def test_supervisor_start_failure_is_fail_fast_with_partial_record(monkeypatch):
+    working = "C:/runtime/piloto"
+    overrides = {
+        "frontend": [{
+            "id": "frontend-x", "running": False, "working_dir": working,
+            "bindings": {},
+        }],
+        "nginx": [{
+            "id": "nginx-x", "running": False, "working_dir": working,
+            "bindings": {"80/tcp": [{"HostIp": "", "HostPort": "8083"}]},
+        }],
+    }
+    containers, calls = _supervisor_case(monkeypatch, overrides=overrides)
+    real_run = supervisor.run
+
+    def failing_frontend_start(args, timeout=120):
+        if args[1] == "start" and args[-1] == "frontend-x":
+            calls.append(args)
+            return SimpleNamespace(returncode=1, stdout="", stderr="erro cru")
+        return real_run(args, timeout=timeout)
+
+    monkeypatch.setattr(supervisor, "run", failing_frontend_start)
+
+    result = supervisor.ensure_containers()
+
+    assert result["ready"] is False
+    assert result["error_code"] == "service_start_failed"
+    by_service = {item["service"]: item for item in result["services"]}
+    assert by_service["api"]["start_attempted"] is True
+    assert by_service["api"]["running_after"] is True
+    assert by_service["frontend"]["start_attempted"] is True
+    assert by_service["nginx"]["start_attempted"] is False
+    assert result["start_attempted_count"] == 2
+    assert result["changed"] is True
+    assert "erro cru" not in json.dumps(result)
+    assert not any(
+        args[1] == "start" and args[-1] == "nginx-x" for args in calls
+    )

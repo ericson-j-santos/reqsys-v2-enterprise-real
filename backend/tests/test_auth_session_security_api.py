@@ -32,6 +32,12 @@ def test_current_session_recalcula_permissoes_vigentes(monkeypatch):
 
 
 def test_refresh_session_emite_token_com_permissoes_atualizadas(monkeypatch):
+    # IAM-009: refresh exige origem de papel autorizada e re-resolve a
+    # autorização atual; token legado sem role_source é negado (coberto em
+    # test_auth_critical_paths.py).
+    monkeypatch.setenv(
+        'REQSYS_ROLE_BINDINGS', '{"admin@example.com":"admin"}'
+    )
     emitido = {}
 
     def fake_criar_token(payload):
@@ -42,13 +48,19 @@ def test_refresh_session_emite_token_com_permissoes_atualizadas(monkeypatch):
     monkeypatch.setattr(auth, 'snapshot', lambda: _snapshot(epoch=8))
 
     response = auth.refresh_session(
-        {'sub': 'admin@example.com', 'papel': 'admin', 'auth_provider': 'certificate'}
+        {
+            'sub': 'admin@example.com',
+            'papel': 'admin',
+            'role_source': 'configured_identity',
+            'auth_provider': 'certificate',
+        }
     )
     data = response['data']
 
     assert emitido == {
         'sub': 'admin@example.com',
         'papel': 'admin',
+        'role_source': 'configured_identity',
         'auth_provider': 'certificate',
     }
     assert data['access_token'] == 'token-atualizado'

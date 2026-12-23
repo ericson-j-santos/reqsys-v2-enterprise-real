@@ -69,7 +69,8 @@ jobs:
           set -euo pipefail
           mkdir -p artifacts/teams
           node scripts/resolve_pc24x7_dev_locator.mjs \
-            --output artifacts/teams/signed-locator.json
+            --output artifacts/teams/signed-locator.json \
+            --diagnostic-output artifacts/teams/locator-diagnostic.json
       - name: Probe recipient-policy endpoints with dry-run payloads
         env:
           TEAMS_GATEWAY_BASE_URL: ${{ steps.locator.outputs.base_url }}
@@ -132,5 +133,6 @@ jobs:
           path: |
             artifacts/teams/recipient-policy-runtime-readiness.json
             artifacts/teams/signed-locator.json
+            artifacts/teams/locator-diagnostic.json
           if-no-files-found: error
           retention-days: 365

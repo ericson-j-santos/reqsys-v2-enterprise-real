@@ -229,6 +229,7 @@ class TestLoginAzure:
             'sub': 'xyz',
             'upn': 'analista@tieri659.onmicrosoft.com',
             'name': 'Ana Silva',
+            'roles': ['ReqSys.Analyst'],
         }
         with patch('app.api.auth.validar_token_azure', return_value=claims_mock):
             r = client.post('/v1/auth/azure', json={'id_token': 'mock.token'})

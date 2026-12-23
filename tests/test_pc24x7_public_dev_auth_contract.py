@@ -117,21 +117,37 @@ def test_direct_auth_true_never_completes(monkeypatch) -> None:
         reconcile._verify_runtime("a" * 40)
 
 
-def test_remote_docker_and_unsafe_paths_are_rejected(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("endpoint", "endpoint_class"),
+    [
+        ("tcp://remote:2375", "remote_tcp"),
+        ("ssh://usuario@host-remoto", "remote_ssh"),
+        ("npipe:////./pipe/outro_pipe_local", "local_npipe_not_allowlisted"),
+        ("unix:///var/run/docker.sock", "other_endpoint_scheme"),
+    ],
+)
+def test_remote_docker_and_unsafe_paths_are_rejected(
+    monkeypatch, tmp_path: Path, endpoint: str, endpoint_class: str
+) -> None:
     monkeypatch.setattr(recreate, "_require_public_runtime_host", lambda: None)
     monkeypatch.delenv("DOCKER_HOST", raising=False)
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
     monkeypatch.setattr(
         recreate,
         "run",
-        lambda *_args, **_kwargs: SimpleNamespace(stdout='"tcp://remote:2375"'),
+        lambda *_args, **_kwargs: SimpleNamespace(stdout=json.dumps(endpoint)),
     )
-    with pytest.raises(recreate.RecreateError, match="docker_remote_context_blocked"):
+    with pytest.raises(recreate.RecreateError, match="docker_remote_context_blocked") as captured:
         recreate.validate_local_docker(
             "container",
             cwd=tmp_path,
             public_override=tmp_path / recreate.PUBLIC_DEV_OVERRIDE_REL,
         )
+    assert captured.value.evidence == {
+        "docker_context_validation": "recreate_validate_local_docker",
+        "docker_endpoint_class": endpoint_class,
+    }
+    assert endpoint not in json.dumps(captured.value.evidence)
     with pytest.raises(recreate.RecreateError, match="public_dev_override_path_unsafe"):
         recreate.validate_public_override(
             tmp_path,
@@ -171,8 +187,16 @@ def test_recreate_public_override_hash_uses_git_path_filters(
     assert not any("--no-filters" in command for command in commands)
 
 
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "npipe:////./pipe/docker_engine",
+        "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "npipe:////./pipe/dockerDesktopWindowsEngine",
+    ],
+)
 def test_recreate_allows_api_overlay_recovery_only_with_two_sibling_proofs(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, endpoint: str
 ) -> None:
     repo = tmp_path / "runtime"
     repo.mkdir()
@@ -207,7 +231,7 @@ def test_recreate_allows_api_overlay_recovery_only_with_two_sibling_proofs(
 
     def fake_run(command, **_kwargs):
         if command[1:3] == ["context", "inspect"]:
-            return SimpleNamespace(stdout='"npipe:////./pipe/docker_engine"')
+            return SimpleNamespace(stdout=json.dumps(endpoint))
         if command[1] == "ps":
             service = next(
                 item.rsplit("=", 1)[-1]
@@ -262,6 +286,7 @@ def test_recreate_uses_selected_inspection_and_sanitized_failure_contract() -> N
     assert '"mutation_performed"' in source
     assert '"validation_failed_after_mutation"' in source
     assert "compose_config_contract_invalid" in source
+    assert '"evidence"' in source
 
 
 

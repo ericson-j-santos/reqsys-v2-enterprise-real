@@ -156,14 +156,57 @@ jobs:
             sleep 5
           done
 
-      - name: Build sanitized report-only evidence
-        id: audit
+      - name: Generate read-only token for the private orchestrator proof
+        id: external-proof-token
+        continue-on-error: true
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        with:
+          app-id: ${{ vars.REQSYS_STACK_REBASE_APP_ID }}
+          private-key: ${{ secrets.REQSYS_STACK_REBASE_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: engineering-worker-pool
+          permission-actions: read
+
+      - name: Fetch second-host proof from the private orchestrator
+        id: external-proof-fetch
+        if: steps.external-proof-token.outputs.token != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.external-proof-token.outputs.token }}
         run: |
           set -euo pipefail
-          python scripts/audit_reqsys_dev_runner_pool.py \
-            --policy config/reqsys-dev-runner-pool.json \
-            --jobs artifacts/reqsys-dev-runner-pool-monitor/jobs.json \
+          root='artifacts/reqsys-dev-runner-pool-monitor/external'
+          mkdir -p "$root"
+          gh api 'repos/ericson-j-santos/engineering-worker-pool/actions/workflows/reqsys-second-host-proof.yml/runs?branch=main&status=success&per_page=1' > "$root/runs.json"
+          run_id="$(python -c 'import json; runs=json.load(open("artifacts/reqsys-dev-runner-pool-monitor/external/runs.json")).get("workflow_runs") or []; print(runs[0]["id"] if runs else "")')"
+          [ -n "$run_id" ] || { echo 'EXTERNAL_PROOF_RUN_ABSENT'; exit 1; }
+          python -c 'import json; runs=json.load(open("artifacts/reqsys-dev-runner-pool-monitor/external/runs.json"))["workflow_runs"]; json.dump(runs[0], open("artifacts/reqsys-dev-runner-pool-monitor/external/run.json", "w"))'
+          gh api "repos/ericson-j-santos/engineering-worker-pool/actions/runs/${run_id}/jobs?filter=latest&per_page=100" > "$root/jobs.json"
+          artifact_id="$(gh api "repos/ericson-j-santos/engineering-worker-pool/actions/runs/${run_id}/artifacts" --jq "[.artifacts[] | select(.name == \"reqsys-second-host-proof-${run_id}\" and .expired == false)][0].id // empty")"
+          [ -n "$artifact_id" ] || { echo 'EXTERNAL_PROOF_ARTIFACT_ABSENT'; exit 1; }
+          gh api "repos/ericson-j-santos/engineering-worker-pool/actions/artifacts/${artifact_id}/zip" > "$root/proof.zip"
+          python -c 'import zipfile; zipfile.ZipFile("artifacts/reqsys-dev-runner-pool-monitor/external/proof.zip").extract("proof.json", "artifacts/reqsys-dev-runner-pool-monitor/external")'
+
+      - name: Build sanitized report-only evidence
+        id: audit
+        env:
+          EXTERNAL_TOKEN_OUTCOME: ${{ steps.external-proof-token.outcome }}
+          EXTERNAL_FETCH_OUTCOME: ${{ steps.external-proof-fetch.outcome }}
+        run: |
+          set -euo pipefail
+          args=(
+            --policy config/reqsys-dev-runner-pool.json
+            --jobs artifacts/reqsys-dev-runner-pool-monitor/jobs.json
             --output artifacts/reqsys-dev-runner-pool-monitor/evidence.json
+            --expected-sha "$GITHUB_SHA"
+          )
+          root='artifacts/reqsys-dev-runner-pool-monitor/external'
+          if [ -f "$root/proof.json" ] && [ -f "$root/run.json" ] && [ -f "$root/jobs.json" ]; then
+            args+=(--external-proof "$root/proof.json" --external-run "$root/run.json" --external-jobs "$root/jobs.json")
+          elif [ "${EXTERNAL_TOKEN_OUTCOME:-}" = "failure" ] || [ "${EXTERNAL_FETCH_OUTCOME:-}" = "failure" ]; then
+            args+=(--external-fetch-failed)
+          fi
+          python scripts/audit_reqsys_dev_runner_pool.py "${args[@]}"
           status="$(python -c "import json; print(json.load(open('artifacts/reqsys-dev-runner-pool-monitor/evidence.json'))['status'])")"
           echo "status=$status" >> "$GITHUB_OUTPUT"
           if [ "$status" != "passed" ]; then
@@ -183,6 +226,7 @@ jobs:
           print(f"- Status: `{value['status']}`")
           print(f"- Profile: `{value['monitored_profile']}`")
           print(f"- Eligible online: `{value['online_eligible_runners']}/{value['minimum_online_runners']}`")
+          print(f"- External host proof: `{value.get('external_host_proof', {}).get('status', 'absent')}`")
           print(f"- Findings: `{len(value['findings'])}`")
           print('- Mode: `report_only`')
           print('- Production touched: `false`')

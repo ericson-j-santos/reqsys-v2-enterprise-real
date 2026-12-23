@@ -81,6 +81,6 @@ Eliminar o retrabalho recorrente causado por PRs que ficam atrás da `main` apó
 - **Aceite deste incremento:** ambos os jobs executados em runners GitHub separados, artifact gerado e relido, HEAD exato do candidato confirmado, casos positivo/negativo e repetição cobertos, nenhuma escrita em main. Se qualquer precondição falhar, falhar fechado.
 - **Custo:** executor GitHub-hosted padrão em repositório público, sem novos serviços. Nenhuma autorização de cota paga, segredos ou ações administrativas.
 
-## Revisão proposta de 22/12/2026 — requisito 14
+## Revisão aprovada por Eri em 22/12/2026 — requisito 14
 O GitHub bloqueou pull_request_target antes de criar jobs na execução 51220841300. Preservar a política pública. Não baixar artefatos, caches nem código da PR. Exigir origem, caminho, evento, resultado, repositório e revisão coincidentes antes do token. Reler a revisão antes de escrever. Sem PR única ou com divergência, bloquear. A troca não concede permissões e não resolve falhas separadas de instalação da App.
 Aceite independente após aprovação e integração autorizada: observar evento real para a revisão correta, ausência de token em PR inelegível e repetição sem escrita duplicada. Responsável: Engenharia ReqSys.
