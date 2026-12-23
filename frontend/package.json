@@ -14,6 +14,8 @@
         "check:msal-state": "node scripts/check-msal-state.mjs",
         "test:msal-state": "node --test scripts/check-msal-state.test.mjs scripts/msal-storage-state-sanitizer.test.cjs",
         "test:readiness": "node --test scripts/frontend-readiness-gate.test.mjs",
+        "test:dependency-security": "node --test scripts/dependency-security-gate.test.mjs",
+        "validate:dependency-security": "node scripts/dependency-security-gate.mjs",
         "readiness:frontend": "node scripts/frontend-readiness-gate.mjs",
         "test:navigation-integrity": "node --test scripts/navigation-integrity-gate.test.mjs",
         "navigation:integrity": "node scripts/navigation-integrity-gate.mjs",
@@ -41,7 +43,7 @@
         "@mdi/font": "^7.4.47",
         "@noble/ed25519": "^3.2.0",
         "@vitejs/plugin-vue": "^6.0.8",
-        "axios": "^1.20.0",
+        "axios": "^1.23.0",
         "dompurify": "^3.5.1",
         "pinia": "^4.0.2",
         "vite": "^8.4.4",
@@ -59,6 +61,16 @@
     },
     "overrides": {
         "brace-expansion": "5.0.12",
-        "undici": "7.30.1"
+        "undici": "7.30.1",
+        "js-beautify": {
+            "glob": "14.0.6",
+            "minimatch": "11.0.10"
+        },
+        "editorconfig": {
+            "minimatch": "11.0.10"
+        },
+        "glob": {
+            "minimatch": "11.0.10"
+        }
     }
 }
