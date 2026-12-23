@@ -3,9 +3,9 @@ name: Repository Governance Agent
 on:
   push:
     branches: [main]
-  pull_request_target:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: ["Pre-PR Readiness Gate"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -13,13 +13,13 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: repository-governance-agent-${{ github.event_name == 'push' && 'main-sync' || github.event.pull_request.number || github.run_id }}
+  group: repository-governance-agent-${{ github.event_name == 'push' && 'main-sync' || github.event.workflow_run.pull_requests[0].number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   sync-current-pr:
     name: Sincronizar a própria PR quando a main avançar
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,14 +31,23 @@ jobs:
           script: |
             core.setOutput('eligible', 'false');
             const { owner, repo } = context.repo;
-            const number = Number(context.payload.pull_request?.number);
+            const run = context.payload.workflow_run;
+            if (run?.workflow_id !== 357164606 || run.path !== '.github/workflows/pre-pr-readiness.yml' ||
+                run.event !== 'pull_request' || run.conclusion !== 'success' ||
+                run.head_repository?.full_name !== owner + '/' + repo ||
+                !Array.isArray(run.pull_requests) || run.pull_requests.length !== 1 ||
+                !/^[0-9a-f]{40}$/.test(run.head_sha) || run.pull_requests[0]?.head?.sha !== run.head_sha) {
+              core.setFailed('INVALID_READINESS_SOURCE');
+              return;
+            }
+            const number = run.pull_requests[0].number;
             if (!Number.isSafeInteger(number) || number < 1) {
               core.setFailed('INVALID_PR_NUMBER');
               return;
             }
             const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
             const recovered = (pr.labels || []).some((label) => label.name === 'ci:recuperado');
-            if (pr.state !== 'open' || (pr.draft && !recovered) ||
+            if (pr.head.sha !== run.head_sha || pr.state !== 'open' || (pr.draft && !recovered) ||
                 pr.base.ref !== 'main' || pr.head.repo?.full_name !== owner + '/' + repo) {
               core.notice('BRANCH_SYNC_NOT_ELIGIBLE');
               return;
@@ -246,7 +255,7 @@ jobs:
             }
 
             const { owner, repo } = context.repo;
-            const prNumber = Number(context.payload.pull_request.number);
+            const prNumber = Number(context.payload.workflow_run.pull_requests[0].number);
 
             const { data: observed } = await github.rest.pulls.get({
               owner, repo, pull_number: prNumber,
@@ -256,6 +265,7 @@ jobs:
             const recoveredDraft = observed.draft && observedLabelNames.includes('ci:recuperado');
 
             if (
+              observed.head.sha !== context.payload.workflow_run.head_sha ||
               observed.state !== 'open' ||
               (observed.draft && !recoveredDraft) ||
               observed.base.ref !== 'main' ||

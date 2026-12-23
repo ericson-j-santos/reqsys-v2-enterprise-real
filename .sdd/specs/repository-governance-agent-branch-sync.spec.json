@@ -2,14 +2,14 @@
   "feature_name": "repository-governance-agent-branch-sync",
   "project": "ReqSys v2 Enterprise — GitHub Governance",
   "created_at": "2026-09-22",
-  "updated_at": "2026-11-23",
+  "updated_at": "2026-12-22",
   "phase": "implementation",
   "approvals": {
-    "requirements": true,
-    "design": true,
-    "tasks": true
+    "requirements": false,
+    "design": false,
+    "tasks": false
   },
-  "description": "Reparo de regressão no branch sync: pré-admissão somente leitura impede solicitar token da GitHub App para PRs inelegíveis ou já atualizadas, preservando CAS, controles de mutação e falha fechada para sincronizações necessárias.",
+  "description": "Reparo de regressão no branch sync: pré-admissão somente leitura impede solicitar token da GitHub App para PRs inelegíveis ou já atualizadas, preservando CAS, controles de mutação e falha fechada para sincronizações necessárias. Proposta de revisão do requisito 14 após startup_failure em 51220841300. Revisão de segurança pendente.",
   "scope": "github-ci-dev",
   "files": [
     ".github/workflows/repository-governance-agent.yml",

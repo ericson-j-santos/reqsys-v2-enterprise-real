@@ -23,7 +23,7 @@ Eliminar o retrabalho recorrente causado por PRs que ficam atrás da `main` apó
 11. O agente não pode integrar PR na `main`, executar deploy/promoção, force-push, alterar segredo ou branch protection.
 12. O `Governed Merge Queue` e o `Governed PR Automation` continuam responsáveis pela validação e pela integração depois que os gates do novo HEAD ficarem verdes.
 13. O `GITHUB_TOKEN` nativo deve permanecer somente leitura (`contents: read`, `pull-requests: read`) e ser usado apenas para observação. A escrita deve usar token temporário da GitHub App governada `REQSYS_STACK_REBASE_APP_ID`/`REQSYS_STACK_REBASE_PRIVATE_KEY`, solicitando somente `contents: write`; não pode solicitar `pull-requests: write`, usar PAT ou usar o `GITHUB_TOKEN` como fallback de escrita.
-14. O self-sync deve usar `pull_request_target`, executando a definição confiável da `main`; o repositório Git efêmero deve ser `bare`, sem checkout da branch candidata.
+14. O self-sync deve usar `workflow_run` concluído com sucesso de Pre-PR Readiness Gate (ID 357164606) para uma única PR interna com SHA atual, executando a definição confiável da `main`; o repositório Git efêmero deve ser `bare`, sem checkout da branch candidata.
 15. Execuções concorrentes devem usar lane determinística e cancelar execução obsoleta.
 16. Para **sincronização elegível** (`behind_by > 0` e demais controles aprovados), ausência da configuração da GitHub App ou incapacidade de emitir `contents: write` deve falhar fechado antes de qualquer mutação.
 17. Ambos os jobs devem executar pré-admissão **somente leitura antes do token de escrita**, sem checkout, contendo identidade same-repo, estado draft/`ci:recuperado`, mergeabilidade, SHA base corrente e `behind_by`. PR sem sincronização elegível deve encerrar com `noop`/aviso sem validar segredo ou pedir token. Erro/ausência de comparação deve falhar fechado; verificação de estado/HEAD/base deve ser refeita imediatamente antes da escrita.
@@ -80,3 +80,7 @@ Eliminar o retrabalho recorrente causado por PRs que ficam atrás da `main` apó
 - **Limites:** resultado `TARGETED_TECHNICAL_VALIDATION_PASSED` só comprova esses testes. Não libera merge/deploy, não assina parecer humano e não prova sincronização real da GitHub App (E2E pós-integração ainda pendente).
 - **Aceite deste incremento:** ambos os jobs executados em runners GitHub separados, artifact gerado e relido, HEAD exato do candidato confirmado, casos positivo/negativo e repetição cobertos, nenhuma escrita em main. Se qualquer precondição falhar, falhar fechado.
 - **Custo:** executor GitHub-hosted padrão em repositório público, sem novos serviços. Nenhuma autorização de cota paga, segredos ou ações administrativas.
+
+## Revisão proposta de 22/12/2026 — requisito 14
+O GitHub bloqueou pull_request_target antes de criar jobs na execução 51220841300. Preservar a política pública. Não baixar artefatos, caches nem código da PR. Exigir origem, caminho, evento, resultado, repositório e revisão coincidentes antes do token. Reler a revisão antes de escrever. Sem PR única ou com divergência, bloquear. A troca não concede permissões e não resolve falhas separadas de instalação da App.
+Aceite independente após aprovação e integração autorizada: observar evento real para a revisão correta, ausência de token em PR inelegível e repetição sem escrita duplicada. Responsável: Engenharia ReqSys.

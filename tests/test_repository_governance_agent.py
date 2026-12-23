@@ -14,7 +14,8 @@ def _text() -> str:
 def test_agent_runs_when_main_advances_and_uses_trusted_pr_target() -> None:
     text = _text()
     assert "push:" in text
-    assert "pull_request_target:" in text
+    assert "pull_request_target:" not in text
+    assert 'workflows: ["Pre-PR Readiness Gate"]' in text
     assert "\n  pull_request:\n" not in text
     assert "branches: [main]" in text
     assert "workflow_dispatch:" in text
@@ -141,7 +142,7 @@ def test_agent_has_scoped_concurrency_lane() -> None:
     text = _text()
     assert "group: repository-governance-agent-" in text
     assert "main-sync" in text
-    assert "github.event.pull_request.number" in text
+    assert "github.event.workflow_run.pull_requests[0].number" in text
     assert "cancel-in-progress: true" in text
 
 
@@ -152,12 +153,12 @@ def test_global_sync_only_runs_for_main_push_or_manual_dispatch() -> None:
     assert "if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'" in block
 
 
-def test_self_sync_only_runs_from_pull_request_target() -> None:
+def test_self_sync_only_runs_from_trusted_readiness() -> None:
     text = _text()
     marker = "sync-current-pr:"
     block = text.split(marker, maxsplit=1)[1].split("sync-open-prs:", maxsplit=1)[0]
-    assert "if: github.event_name == 'pull_request_target'" in block
-    assert "context.payload.pull_request.number" in block
+    assert "if: github.event_name == 'workflow_run'" in block
+    assert "context.payload.workflow_run.pull_requests[0].number" in block
 
 
 def test_mutation_failures_are_explicit() -> None:
@@ -409,7 +410,7 @@ const pr = {
   labels: options.recovered ? [{name: 'ci:recuperado'}] : [],
   base: {ref: options.nonMain ? 'develop' : 'main'},
   head: {
-    sha: 'a'.repeat(40),
+    sha: options.stale ? 'b'.repeat(40) : 'a'.repeat(40),
     repo: {full_name: options.foreign ? 'other/fork' : owner + '/' + repo},
   },
   mergeable: options.unknown ? null : true,
@@ -430,7 +431,7 @@ const github = {
     },
   },
 };
-const context = {repo: {owner, repo}, payload: {pull_request: {number: 123}}};
+const context = {repo: {owner, repo}, payload: {workflow_run: {workflow_id:357164606, path:".github/workflows/pre-pr-readiness.yml", event:"pull_request", conclusion:"success", head_repository:{full_name:owner+"/"+repo}, head_sha:"a".repeat(40), pull_requests:[{number:123,head:{sha:"a".repeat(40)}}], ...options.source}}};
 const outputs = {};
 const core = {
   setOutput: (key, value) => { outputs[key] = value; },
@@ -550,3 +551,11 @@ def test_governance_validator_workflow_is_readonly_and_sha_bound() -> None:
     assert "contents: write" not in validator
     assert "issues: write" not in validator
     assert "pull-requests: write" not in validator
+
+def test_invalid_readiness_never_admits_token():
+    for source in ({"workflow_id": 1}, {"path": "wrong"}, {"event": "push"},
+                   {"conclusion": "failure"}, {"head_repository": {"full_name": "other/fork"}},
+                   {"pull_requests": []}, {"pull_requests": [{}, {}]}, {"head_sha": "b"*40}):
+        result = _simulate_preflight("self", {"behind": 1, "source": source})
+        assert result == {"eligible": "false", "comparisons": 0, "error": "INVALID_READINESS_SOURCE"}
+    assert _simulate_preflight("self", {"behind": 1, "stale": True})["eligible"] == "false"
