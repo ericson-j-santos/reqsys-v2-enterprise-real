@@ -45,6 +45,8 @@ describe('contrato de design tokens Figma/DSC', () => {
         background: designTokens.colors.background,
         surface: designTokens.colors.surface,
         primary: designTokens.colors.primary,
+        'primary-deep': designTokens.colors.primaryDeep,
+        'on-primary-deep': '#FFFFFF',
         secondary: designTokens.colors.analytics,
         accent: designTokens.colors.accent,
         error: designTokens.colors.critical,
@@ -57,6 +59,8 @@ describe('contrato de design tokens Figma/DSC', () => {
       dark: false,
       colors: {
         primary: designTokens.colors.primary,
+        'primary-deep': designTokens.colors.primaryDeep,
+        'on-primary-deep': '#FFFFFF',
         secondary: designTokens.colors.analyticsDeep,
         accent: designTokens.colors.accent,
         error: designTokens.colors.critical,
