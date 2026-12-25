@@ -54,13 +54,6 @@ jobs:
           name: public-runtime-evidence
           path: audit/runtime
 
-      - name: Download Runtime Health Validator artifact
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        continue-on-error: true
-        with:
-          name: runtime-health-validator-evidence
-          path: artifacts/runtime-health-validator
-
       - name: Download Runtime Health Center artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         continue-on-error: true
@@ -120,6 +113,7 @@ jobs:
         shell: bash
         env:
           TARGET_BRANCH: ${{ github.event.inputs.branch || 'main' }}
+          REQSYS_HEALTH_READ_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 scripts/runtime_validation_consolidator.py \
