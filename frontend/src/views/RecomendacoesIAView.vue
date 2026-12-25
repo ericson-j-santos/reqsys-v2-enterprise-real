@@ -11,7 +11,7 @@
           <v-btn :value="30" size="small">30d</v-btn>
           <v-btn :value="90" size="small">90d</v-btn>
         </v-btn-toggle>
-        <v-btn color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="loadAll">Atualizar</v-btn>
+        <v-btn color="primary-deep" variant="flat" prepend-icon="mdi-refresh" :loading="loading" @click="loadAll">Atualizar</v-btn>
       </div>
     </div>
 
