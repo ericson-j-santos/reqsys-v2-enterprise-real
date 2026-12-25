@@ -9,9 +9,14 @@ Modo report_only: não faz deploy, merge nem captura segredos.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
+import os
+import re
+import zipfile
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -89,6 +94,71 @@ def resolve_input(paths: list[str], root: Path) -> tuple[dict[str, Any] | None, 
         if payload is not None:
             return payload, relative
     return None, None
+
+
+def verify_health_archive(
+    metadata: dict[str, Any], archive: bytes, *, repository: str,
+    expected_sha: str, now: datetime,
+) -> dict[str, Any] | None:
+    """Validate a separately retrieved API record and exact archive for one source.
+    
+    The caller must obtain metadata from the authenticated GitHub API, never from
+    an untrusted artifact. This verifies report provenance, not runtime readiness.
+    """
+    try:
+        if repository != "ericson-j-santos/reqsys-v2-enterprise-real":
+            return None
+        if not re.fullmatch(r"[0-9a-f]{40}", expected_sha) or now.utcoffset() is None:
+            return None
+        run = metadata["run"]
+        artifacts = metadata["artifacts"]
+        if (
+            run["workflow_id"] != 301198850 or run["head_branch"] != "main"
+            or run["head_sha"] != expected_sha or run["repository"]["full_name"] != repository
+            or run["head_repository"]["full_name"] != repository
+            or run["repository"]["id"] != run["head_repository"]["id"]
+            or run["status"] != "completed" or run["conclusion"] != "success"
+            or run["run_attempt"] != 1 or type(run["id"]) is not int or run["id"] <= 0
+        ):
+            return None
+        matches = [a for a in artifacts if a["name"] == "runtime-health-validator-evidence"]
+        if len(matches) != 1:
+            return None
+        art = matches[0]
+        bound = art["workflow_run"]
+        if (
+            bound["id"] != run["id"] or bound["head_sha"] != expected_sha
+            or bound["head_branch"] != "main"
+            or bound["repository_id"] != run["repository"]["id"]
+            or bound["head_repository_id"] != run["head_repository"]["id"]
+            or art["expired"] is not False or type(art["id"]) is not int or art["id"] <= 0
+            or art["size_in_bytes"] != len(archive)
+            or not 0 < len(archive) <= 2_000_000
+            or art["digest"] != "sha256:" + hashlib.sha256(archive).hexdigest()
+        ):
+            return None
+        def dt(value: str) -> datetime:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        created, finished, published = dt(run["created_at"]), dt(run["updated_at"]), dt(art["created_at"])
+        if not (now-timedelta(hours=2) <= created <= published <= finished <= now < dt(art["expires_at"])):
+            return None
+        with zipfile.ZipFile(io.BytesIO(archive)) as z:
+            files = [f for f in z.infolist() if f.filename == "runtime-health-validator.json"]
+            if len(files) != 1 or files[0].file_size > 1_000_000:
+                return None
+            payload = json.loads(z.read(files[0]))
+        if (
+            payload["repository"] != repository or payload["branch"] != "main"
+            or not created <= dt(payload["generated_at"]) <= published
+            or payload["mode"] != "report_only"
+            or payload["state"] not in {"red", "yellow", "green", "unknown"}
+            or type(payload["runtime_score"]) is not int
+            or not 0 <= payload["runtime_score"] <= 100
+        ):
+            return None
+        return payload
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, RuntimeError, zipfile.BadZipFile):
+        return None
 
 
 def normalize_status(value: Any, default: str = "unknown") -> str:
@@ -613,6 +683,11 @@ def build_snapshot(
     branch: str,
     root: Path | None = None,
     correlation_id: str | None = None,
+    *,
+    health_source: dict[str, Any] | None = None,
+    health_archive: bytes | None = None,
+    expected_sha: str = "",
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     root = root or ROOT_DIR
     sources: dict[str, Any] = {}
@@ -627,6 +702,24 @@ def build_snapshot(
             "candidates": paths,
         }
 
+    # Do not let checked-in historical files substitute for independent current evidence.
+    for name in ("public_runtime", "ops_readiness", "runtime_health_validator"):
+        sources[name] = None
+        sources_meta[name]["available"] = False
+        sources_meta[name]["reason"] = "current_independent_evidence_unverified"
+    if branch == "main" and health_source is not None and health_archive is not None:
+        verified = verify_health_archive(health_source, health_archive, repository=repo,
+                                         expected_sha=expected_sha, now=now or datetime.now(timezone.utc))
+        if verified is not None:
+            record = next(a for a in health_source["artifacts"] if a["name"] == "runtime-health-validator-evidence")
+            sources["runtime_health_validator"] = verified
+            sources_meta["runtime_health_validator"] = {
+                "available": True, "path": "runtime-health-validator.json",
+                "run_id": health_source["run"]["id"], "artifact_id": record["id"],
+                "sha": expected_sha, "digest": record["digest"],
+                "scope": "report_provenance_not_runtime_acceptance",
+            }
+
     domains = build_domains(sources)
     validation_score = compute_validation_score(domains)
     overall_state = merge_state(*(domain["state"] for domain in domains.values()))
@@ -635,9 +728,10 @@ def build_snapshot(
     blockers = build_blockers(domains, gold)
 
     public_runtime_ready = (
-        domains["public_smoke"]["state"] in {"green", "yellow"}
-        and domains["public_readiness"]["state"] in {"green", "yellow"}
+        domains["public_smoke"]["state"] == "green"
+        and domains["public_readiness"]["state"] == "green"
         and domains["public_smoke"]["available"]
+        and domains["public_readiness"]["available"]
     )
     post_merge_ready = domains["post_merge"]["state"] == "green" and domains["post_merge"]["available"]
 
@@ -654,7 +748,7 @@ def build_snapshot(
         "confidence_percent": max(0, 100 - operational_risk_percent),
         "public_runtime_ready": public_runtime_ready,
         "post_merge_ready": post_merge_ready,
-        "production_ready": gold["overall_score"] >= 95 and overall_state == "green" and not blockers,
+        "production_ready": public_runtime_ready and gold["overall_score"] >= 95 and overall_state == "green" and not blockers,
         "gold_standard_operational_risk": gold,
         "domains": domains,
         "evidence_gate_consolidated": build_evidence_gate_consolidated(domains, sources),
@@ -809,11 +903,21 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    health_source, health_archive = None, None
+    expected_sha = os.environ.get("GITHUB_SHA", "")
+    if (os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("GITHUB_REPOSITORY") == args.repo
+        and args.branch == "main"
+        and os.environ.get("GITHUB_REF") == "refs/heads/main"):
+        from scripts.runtime_health_source import GitHubRead, collect_health_source
+        health_source, health_archive = collect_health_source(
+            GitHubRead(os.environ.get("REQSYS_HEALTH_READ_TOKEN", "")), expected_sha)
     snapshot = build_snapshot(
         args.repo or "local/reqsys",
         args.branch,
         args.root,
         args.correlation_id or None,
+        health_source=health_source, health_archive=health_archive, expected_sha=expected_sha,
     )
     write_report(snapshot, args.output_dir, snapshot["repository"], args.branch)
     if args.publish_executive_brief:
