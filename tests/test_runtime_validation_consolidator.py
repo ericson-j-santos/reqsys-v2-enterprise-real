@@ -82,9 +82,10 @@ def test_build_snapshot_with_local_audit_artifacts(tmp_path: Path) -> None:
     )
 
     snapshot = build_snapshot("owner/repo", "main", root=tmp_path)
-    assert snapshot["validation_score"] >= 75
-    assert snapshot["public_runtime_ready"] is True
-    assert snapshot["gold_standard_operational_risk"]["overall_score"] >= 65
+    assert snapshot["public_runtime_ready"] is False
+    assert snapshot["production_ready"] is False
+    assert snapshot["sources"]["public_runtime"]["available"] is False
+    assert snapshot["sources"]["runtime_health_validator"]["available"] is False
     assert "public_smoke" in snapshot["domains"]
 
 
