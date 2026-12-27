@@ -157,6 +157,13 @@ test.describe('acessibilidade: catálogo completo de rotas autenticadas', () => 
         await page.goto(rota.path)
         await expect(page.getByTestId(rota.testId)).toBeVisible({ timeout: 15000 })
 
+        // Aguardar o fim dos estados transitórios de carregamento antes do axe:
+        // medir durante o fade de `.v-btn--loading` achata a cor do texto pela
+        // opacidade transitória e gera color-contrast espúrio, e a barra
+        // journey-loading visível é o progressbar avaliado em aria-progressbar-name.
+        await expect(page.locator('.v-btn--loading')).toHaveCount(0, { timeout: 15000 })
+        await expect(page.getByTestId('journey-loading')).toHaveCount(0, { timeout: 15000 })
+
         const resultado = await new AxeBuilder({ page })
           .withTags(TAGS_WCAG_AA)
           .analyze()
