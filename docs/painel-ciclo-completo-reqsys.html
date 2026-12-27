@@ -10,7 +10,7 @@
     header{padding:24px;border-bottom:1px solid var(--border);background:linear-gradient(135deg,#111827,#1e293b)}
     main{max-width:1440px;margin:0 auto;padding:24px}h1{margin:0 0 8px}.muted{color:var(--muted)}
     .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px}
-    .kpi-label{font-size:12px;text-transform:uppercase;color:var(--muted);letter-spacing:.06em}.kpi-value{font-size:26px;font-weight:700;margin-top:8px;word-break:break-word}
+    .kpi-label{font-size:12px;text-transform:uppercase;color:var(--muted);letter-spacing:.06em}.metric-help{color:var(--muted);font-size:13px;line-height:1.5;margin:8px 0 0}.kpi-value{font-size:26px;font-weight:700;margin-top:8px;word-break:break-word}
     .badge{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:4px 9px;font-size:12px;font-weight:700}.ok{color:var(--green)}.warn{color:var(--yellow)}.bad{color:var(--red)}.unknown{color:var(--muted)}
     table{width:100%;border-collapse:collapse}th,td{padding:10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}th{color:var(--muted);font-size:12px;text-transform:uppercase}.scroll{overflow-x:auto}
     a{color:var(--blue);text-decoration:none}.links{display:flex;gap:10px;flex-wrap:wrap}.link{border:1px solid var(--border);border-radius:9px;padding:8px 10px}
@@ -28,10 +28,10 @@
   <div id="load-state" class="card notice">Carregando <code>global-status.json</code> gerado pelo workflow atual.</div>
 
   <section class="grid">
-    <div class="card"><div class="kpi-label">Cobertura das fontes</div><div id="coverage" class="kpi-value">-</div></div>
-    <div class="card"><div class="kpi-label">ReqSys main</div><div id="main-sha" class="kpi-value">-</div></div>
-    <div class="card"><div class="kpi-label">PRs abertos ReqSys</div><div id="open-prs" class="kpi-value">-</div></div>
-    <div class="card"><div class="kpi-label">Atualização</div><div id="generated-at" class="kpi-value small">-</div></div>
+    <div class="card"><div class="kpi-label">Projetos com dados acessíveis</div><div id="coverage" class="kpi-value">-</div><p class="metric-help">Projetos consultados, inclusive os que responderam parcialmente, divididos pelo total configurado. Não mede demandas concluídas.</p><p id="coverage-detail" class="metric-help" aria-live="polite">Detalhamento ainda indisponível.</p></div>
+    <div class="card"><div class="kpi-label">ReqSys main</div><div id="main-sha" class="kpi-value">-</div><p class="metric-help">Identificador da versão do código na linha principal. Não confirma que essa versão está instalada.</p></div>
+    <div class="card"><div class="kpi-label">Propostas de código abertas (PRs)</div><div id="open-prs" class="kpi-value">-</div><p class="metric-help">Mudanças de código aguardando revisão ou integração, inclusive rascunhos. Não é a quantidade de demandas pendentes.</p></div>
+    <div class="card"><div class="kpi-label">Atualização</div><div id="generated-at" class="kpi-value small">-</div><p class="metric-help">Data e hora da geração deste retrato, não uma consulta em tempo real.</p></div>
   </section>
 
   <section class="card">
@@ -52,6 +52,7 @@
       <div><div class="kpi-label">SLO monitor</div><div id="teams-monitor" class="kpi-value">-</div></div>
       <div><div class="kpi-label">Bloqueios</div><div id="teams-blockers" class="kpi-value">-</div></div>
     </div>
+    <p class="metric-help">Certificação: resultado dos controles operacionais. SLO (meta de nível de serviço) de entregas: percentual de execuções de entrega bem-sucedidas; SLO do monitor: percentual de verificações bem-sucedidas. Bloqueios: quantidade de impedimentos registrados.</p>
     <p id="teams-note" class="muted small"></p>
   </section>
 
@@ -59,12 +60,12 @@
     <h2>TODO Global</h2>
     <div class="notice">
       <strong>Fonte canônica preservada.</strong>
-      Este dashboard é somente consumidor/projeção. O estado dos TODOs continua pertencendo ao TODO Global.
+      Este painel mostra a última execução da rotina que consulta a lista oficial. Não mostra quantas demandas foram concluídas. O estado das demandas continua pertencendo ao TODO Global.
     </div>
     <div class="grid" style="margin-top:14px">
-      <div><div class="kpi-label">Saúde da projeção</div><div id="todo-status" class="kpi-value">-</div></div>
-      <div><div class="kpi-label">Último ciclo</div><div id="todo-conclusion" class="kpi-value">-</div></div>
-      <div><div class="kpi-label">SHA observado</div><div id="todo-sha" class="kpi-value small">-</div></div>
+      <div><div class="kpi-label">Acesso à rotina</div><div id="todo-status" class="kpi-value">-</div></div>
+      <div><div class="kpi-label">Resultado da última execução</div><div id="todo-conclusion" class="kpi-value">-</div></div>
+      <div><div class="kpi-label">Versão observada (SHA)</div><div id="todo-sha" class="kpi-value small">-</div></div>
       <div><div class="kpi-label">Evidência</div><div id="todo-link" class="small">-</div></div>
     </div>
   </section>
@@ -80,7 +81,7 @@
 
   <section class="card">
     <h2>Projetos e frentes</h2>
-    <p class="muted small">Inclui ReqSys, Runtime/Desktop, Noteri, Power BI, e-mail, Portal, Worker Pool, observabilidade, E2E, governança e demais repositórios operacionais versionados na configuração.</p>
+    <p class="muted small">Inclui os projetos configurados. Fonte completa: as consultas previstas responderam sem erro; parcial: o projeto foi localizado, mas uma ou mais consultas falharam; indisponível: não foi possível consultar o projeto. Último CI (integração contínua): resultado mais recente dos testes e verificações automáticas, não prova de funcionamento real.</p>
     <div class="scroll"><table>
       <thead><tr><th>Prioridade</th><th>Projeto</th><th>Fonte</th><th>Main</th><th>PRs</th><th>Último CI</th><th>Atualização</th></tr></thead>
       <tbody id="project-rows"></tbody>
@@ -120,7 +121,24 @@
   function render(state) {
     document.getElementById("load-state").style.display = "none";
     var coverage = state.coverage || {};
-    text("coverage", (coverage.percent == null ? "-" : coverage.percent + "%") + " (" + (coverage.available_projects || 0) + "/" + (coverage.total_projects || 0) + ")");
+    var sourceLabels = {available: "Completa", partial: "Parcial", unavailable: "Indisponível"};
+    var projects = Array.isArray(state.projects) ? state.projects : [];
+    var counts = {available: 0, partial: 0, unavailable: 0, unknown: 0};
+    projects.forEach(function (item) {
+      var key = item.source_status;
+      counts[Object.hasOwn(sourceLabels, key) ? key : "unknown"]++;
+    });
+    var classified = projects.length === coverage.total_projects &&
+      coverage.total_projects > 0 && !counts.unknown &&
+      counts.available + counts.partial === coverage.available_projects &&
+      counts.unavailable === coverage.unavailable_projects;
+    if (classified) {
+      text("coverage", (coverage.percent == null ? "-" : coverage.percent + "%") + " (" + coverage.available_projects + "/" + coverage.total_projects + ")");
+      text("coverage-detail", counts.available + " completas · " + counts.partial + " parciais · " + counts.unavailable + " indisponíveis");
+    } else {
+      text("coverage", "Sem evidência suficiente");
+      text("coverage-detail", "Detalhamento incompleto ou divergente; não é possível confirmar a cobertura.");
+    }
     text("main-sha", shortSha(state.reqsys && state.reqsys.main_sha));
     text("open-prs", state.reqsys && state.reqsys.open_pr_count);
     text("generated-at", state.generated_at);
@@ -156,12 +174,11 @@
     }).join("") : '<tr><td colspan="5">Sem evidência disponível.</td></tr>';
 
     var projectRows = document.getElementById("project-rows");
-    var projects = Array.isArray(state.projects) ? state.projects : [];
     projectRows.innerHTML = projects.length ? projects.map(function (item) {
       var ci = item.latest_ci || {};
       var sourceClass = item.source_status === "available" ? "ok" : (item.source_status === "partial" ? "warn" : "bad");
       var projectName = item.html_url ? link(item.html_url, item.label || item.repository) : esc(item.label || item.repository);
-      return "<tr><td>" + esc(item.priority || "-") + "</td><td>" + projectName + '<div class="muted small">' + esc(item.repository) + "</div></td><td><span class=\"badge " + sourceClass + "\">" + esc(item.source_status || "unknown") + "</span></td><td><code>" + esc(shortSha(item.main_sha)) + "</code></td><td>" + esc(item.open_pr_count == null ? "-" : item.open_pr_count) + "</td><td>" + runBadge(ci) + "</td><td>" + esc(item.pushed_at || item.updated_at || "-") + "</td></tr>";
+      return "<tr><td>" + esc(item.priority || "-") + "</td><td>" + projectName + '<div class="muted small">' + esc(item.repository) + "</div></td><td><span class=\"badge " + sourceClass + "\">" + esc(Object.hasOwn(sourceLabels, item.source_status) ? sourceLabels[item.source_status] : "Não verificada") + "</span></td><td><code>" + esc(shortSha(item.main_sha)) + "</code></td><td>" + esc(item.open_pr_count == null ? "-" : item.open_pr_count) + "</td><td>" + runBadge(ci) + "</td><td>" + esc(item.pushed_at || item.updated_at || "-") + "</td></tr>";
     }).join("") : '<tr><td colspan="7">Nenhum projeto configurado.</td></tr>';
 
     var prRows = document.getElementById("pr-rows");

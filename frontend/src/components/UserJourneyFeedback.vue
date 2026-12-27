@@ -7,6 +7,7 @@
       indeterminate
       color="primary"
       height="4"
+      aria-label="Indicador de progresso"
       data-testid="journey-loading"
     />
 
