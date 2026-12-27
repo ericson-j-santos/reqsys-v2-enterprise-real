@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.collect_required_checks_materialization import (
-    CollectionError, collect, collect_protection, paginate, sample_checks, NoRedirect,
+    CollectionError, collect, paginate, sample_checks, NoRedirect,
 )
 from scripts.evaluate_required_checks_materialization import evaluate_materialization, main
 
