@@ -54,6 +54,16 @@ def classify_workflow_run(
         raise AdmissionError("source_evidence_missing_or_invalid")
 
     if name == "PR CI Remediation":
+        # Relatórios antigos continuam válidos pelo contrato v1. Relatórios novos
+        # devem vincular o produtor e nunca converter falha em ausência de trabalho.
+        if "report_status" in payload:
+            producer_id = payload.get("producer_run_id")
+            if not positive_integer(producer_id) or producer_id != run_id:
+                raise AdmissionError("remediation_producer_identity_mismatch")
+            if payload["report_status"] == "transport_failed":
+                raise AdmissionError("source_execution_failed")
+            if payload["report_status"] != "completed":
+                raise AdmissionError("remediation_report_status_invalid")
         reruns = payload.get("reruns_executed")
         if isinstance(reruns, bool) or not isinstance(reruns, int) or reruns < 0:
             raise AdmissionError("remediation_counter_invalid")
