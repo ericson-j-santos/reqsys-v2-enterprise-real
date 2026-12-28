@@ -352,3 +352,39 @@ class TeamsNotificationWorkflowAdmissionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TransportReceiptAdmissionTests(unittest.TestCase):
+    def test_transport_failure_cannot_become_noop_or_material_effect(self):
+        for counter in (None, 0, 1):
+            report = {
+                "schema_version": "1.0.0",
+                "report_status": "transport_failed",
+                "producer_run_id": 300,
+                "execute": True,
+                "reruns_executed": counter,
+            }
+            with self.subTest(counter=counter):
+                with self.assertRaisesRegex(AdmissionError, "^source_execution_failed$"):
+                    classify_workflow_run(source("PR CI Remediation", "failure"), Mock(return_value=report))
+
+    def test_receipt_from_wrong_producer_is_rejected(self):
+        for bad_id in (301, True, None, "300"):
+            report = {"schema_version": "1.0.0", "report_status": "completed",
+                      "producer_run_id": bad_id, "execute": True, "reruns_executed": 1}
+            with self.subTest(bad_id=bad_id):
+                with self.assertRaisesRegex(AdmissionError, "^remediation_producer_identity_mismatch$"):
+                    classify_workflow_run(source("PR CI Remediation"), Mock(return_value=report))
+
+    def test_bound_success_and_noop_preserve_contract(self):
+        for count, expected in ((0, False), (1, True)):
+            report = {"schema_version": "1.0.0", "report_status": "completed",
+                      "producer_run_id": 300, "execute": True, "reruns_executed": count}
+            allowed, _, _ = classify_workflow_run(source("PR CI Remediation"), Mock(return_value=report))
+            self.assertEqual(expected, allowed)
+
+    def test_unknown_terminal_status_rejected(self):
+        report = {"schema_version": "1.0.0", "report_status": "unknown",
+                  "producer_run_id": 300, "execute": True, "reruns_executed": 1}
+        with self.assertRaisesRegex(AdmissionError, "^remediation_report_status_invalid$"):
+            classify_workflow_run(source("PR CI Remediation"), Mock(return_value=report))

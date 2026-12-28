@@ -74,6 +74,16 @@ class RemediationDecision:
     rerun_executed: bool
 
 
+class GitHubTransportError(RuntimeError):
+    """Detalhe sanitizado: não carrega resposta HTTP, URL ou segredo."""
+
+    def __init__(self, method: str, status: int | None = None):
+        self.method = method if method in {"GET", "POST"} else "OTHER"
+        self.status = status
+        self.error_code = "github_http_error" if status is not None else "github_connection_error"
+        super().__init__(self.error_code)
+
+
 def github_request(method: str, url: str, token: str, payload: Any | None = None) -> Any:
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = Request(
@@ -92,10 +102,9 @@ def github_request(method: str, url: str, token: str, payload: Any | None = None
             body = response.read().decode("utf-8")
             return json.loads(body) if body else {}
     except HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"GitHub API {exc.code} em {method} {url}: {body}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"Falha de conexão com GitHub em {method} {url}: {exc}") from exc
+        raise GitHubTransportError(method, exc.code) from None
+    except (URLError, TimeoutError):
+        raise GitHubTransportError(method) from None
 
 
 def api(repo: str, path: str) -> str:
@@ -243,8 +252,8 @@ def ensure_labels(repo: str, token: str) -> None:
     for name, color in LABEL_COLORS.items():
         try:
             github_request("POST", api(repo, "labels"), token, {"name": name, "color": color})
-        except RuntimeError as exc:
-            if "422" not in str(exc):
+        except GitHubTransportError as exc:
+            if exc.status != 422:
                 raise
 
 
@@ -302,6 +311,46 @@ def main() -> int:
         print("GITHUB_TOKEN e --repo/GITHUB_REPOSITORY são obrigatórios", file=sys.stderr)
         return 2
 
+    try:
+        return run_cycle(args, token)
+    except GitHubTransportError as exc:
+        report = {
+            "schema_version": "1.0.0",
+            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "report_status": "transport_failed",
+            "producer_run_id": producer_run_id(),
+            "execute": bool(args.execute),
+            "error_code": exc.error_code,
+            "request_method": exc.method,
+            "http_status": exc.status,
+            "effects_verified": False,
+            "reruns_executed": None,
+        }
+        persist_report(
+            Path(args.output_dir), report,
+            "# PR CI Remediation\n\nFalha de transporte: efeitos não verificados.\n",
+        )
+        print(json.dumps(report, sort_keys=True))
+        return 2
+
+
+def producer_run_id() -> int | None:
+    value = os.environ.get("GITHUB_RUN_ID", "")
+    return int(value) if value.isascii() and value.isdigit() and 0 < len(value) <= 20 and int(value) > 0 else None
+
+
+def persist_report(output: Path, report: dict[str, Any], summary: str) -> None:
+    output.mkdir(parents=True, exist_ok=True)
+    target = output / "report.json"
+    temporary = output / ".report.json.tmp"
+    temporary.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.replace(target)
+    if json.loads(target.read_text(encoding="utf-8")) != report:
+        raise RuntimeError("remediation_receipt_readback_mismatch")
+    (output / "summary.md").write_text(summary, encoding="utf-8")
+
+
+def run_cycle(args: argparse.Namespace, token: str) -> int:
     policy = load_policy(Path(args.policy))
     prs, skipped_reason = select_prs(
         args.repo,
@@ -359,6 +408,8 @@ def main() -> int:
     report = {
         "schema_version": "1.0.0",
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "report_status": "completed",
+        "producer_run_id": producer_run_id(),
         "execute": bool(args.execute),
         "target_pr_number": args.pr_number,
         "target_head_sha": args.head_sha or None,
@@ -370,10 +421,7 @@ def main() -> int:
         "human_interventions": interventions,
         "decisions": [asdict(item) for item in all_decisions],
     }
-    output = Path(args.output_dir)
-    output.mkdir(parents=True, exist_ok=True)
-    (output / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    (output / "summary.md").write_text(build_markdown(report), encoding="utf-8")
+    persist_report(Path(args.output_dir), report, build_markdown(report))
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 
