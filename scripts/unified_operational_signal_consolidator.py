@@ -47,6 +47,20 @@ DEFAULT_INPUTS: dict[str, list[str]] = {
     ],
 }
 
+# Inputs that have checked-in copies in this repository. A checked-in
+# historical file must never substitute for current evidence transported in
+# this execution (the June/2026 snapshots in artifacts/ carried
+# public_runtime_ready=true and were republished as if current). These
+# sources are only accepted when the caller supplies provenance for the
+# producer run whose artifact was downloaded in this execution — the same
+# fail-closed rule the runtime validation consolidator applies to its
+# primary source.
+PROVENANCE_REQUIRED_INPUTS = (
+    "runtime_validation",
+    "coordenador_status",
+    "observability_hub",
+)
+
 
 def load_json(path: Path) -> dict[str, Any] | None:
     if not path.exists():
@@ -268,6 +282,7 @@ def build_snapshot(
     branch: str,
     root: Path | None = None,
     correlation_id: str | None = None,
+    provenance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     root = root or ROOT_DIR
     sources: dict[str, Any] = {}
@@ -281,6 +296,33 @@ def build_snapshot(
             "path": resolved,
             "candidates": paths,
         }
+
+    # Do not let checked-in historical files substitute for independent
+    # current evidence. A provenance-required source is only accepted when
+    # the caller proves which producer run supplied the file in this
+    # execution; otherwise it is discarded and reported as unavailable.
+    for name in PROVENANCE_REQUIRED_INPUTS:
+        if sources.get(name) is None:
+            continue
+        entry = (provenance or {}).get(name)
+        run_id = entry.get("run_id") if isinstance(entry, dict) else None
+        if type(run_id) is int and run_id > 0:
+            sources_meta[name]["provenance"] = {
+                "workflow": entry.get("workflow"),
+                "run_id": run_id,
+                "run_number": entry.get("run_number"),
+                "head_sha": entry.get("head_sha"),
+                "artifact": entry.get("artifact"),
+                "scope": "report_provenance_not_runtime_acceptance",
+            }
+        else:
+            sources[name] = None
+            sources_meta[name] = {
+                "available": False,
+                "path": None,
+                "candidates": DEFAULT_INPUTS[name],
+                "reason": "current_independent_evidence_unverified",
+            }
 
     mesh_layer = evaluate_mesh_layer(sources.get("mesh_hub"))
     alert_layer = evaluate_alert_layer(sources.get("alert_intelligence"))
@@ -465,9 +507,37 @@ def main(argv: list[str] | None = None) -> int:
         default=Path("artifacts/unified-operational-signal-consolidator"),
     )
     parser.add_argument("--correlation-id", default="")
+    parser.add_argument(
+        "--provenance-file",
+        type=Path,
+        default=None,
+        help=(
+            "JSON written by the calling workflow mapping each downloaded "
+            "source to the producer run that supplied it in this execution "
+            "({\"sources\": {name: {run_id, run_number, head_sha, workflow, "
+            "artifact}}}). Missing or invalid file => provenance-required "
+            "sources are discarded (fail closed)."
+        ),
+    )
     args = parser.parse_args(argv)
 
-    snapshot = build_snapshot(args.repo, args.branch, args.root, args.correlation_id or None)
+    provenance: dict[str, Any] | None = None
+    if args.provenance_file is not None:
+        try:
+            raw = json.loads(args.provenance_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raw = None
+        if isinstance(raw, dict):
+            nested = raw.get("sources")
+            provenance = nested if isinstance(nested, dict) else raw
+
+    snapshot = build_snapshot(
+        args.repo,
+        args.branch,
+        args.root,
+        args.correlation_id or None,
+        provenance=provenance,
+    )
     write_report(snapshot, args.output_dir)
     print(
         json.dumps(
